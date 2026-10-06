@@ -12,6 +12,7 @@ $assetVersion = time();
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="js/xlsx.full.min.js?v=<?= $assetVersion ?>"></script>
     <script src="js/google-auth.js?v=<?= $assetVersion ?>"></script>
     <script src="js/excel-ai.js?v=<?= $assetVersion ?>"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -376,8 +377,11 @@ $assetVersion = time();
             <div class="h-4 w-px bg-white/30 mx-0.5"></div>
             <button onclick="showFindReplace()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_find" data-i18n-title="tip_find" title="Buscar (Ctrl+F)">🔍 Buscar</button>
             <button onclick="showChartModal()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_chart">📊 Gráfico</button>
-            <button onclick="importCSV()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_import">📁 Importar</button>
-            <button onclick="exportCSV()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_export">💾 Exportar</button>
+            <button onclick="importSpreadsheet()" class="hover:bg-white/20 px-2.5 py-1 rounded flex items-center gap-1 font-semibold cursor-pointer" data-i18n-title="tip_import" title="Importar arquivo Excel (.xlsx, .xls) ou CSV">📁 <span data-i18n="btn_import">Importar (.xlsx)</span></button>
+            <div class="inline-flex rounded bg-black/20 p-0.5 border border-white/20">
+                <button onclick="exportXLSX()" class="hover:bg-white/20 px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1 cursor-pointer" data-i18n-title="tip_export_xlsx" title="Exportar planilha como Excel Oficial (.xlsx)">💾 <span data-i18n="btn_export">Salvar (.xlsx)</span></button>
+                <button onclick="exportCSV()" class="hover:bg-white/20 px-1.5 py-0.5 rounded text-xs opacity-75 hover:opacity-100 cursor-pointer" title="Exportar formato texto CSV (.csv)">.csv</button>
+            </div>
             <button onclick="window.print()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_print">🖨️ Imprimir</button>
             <button onclick="toggleDarkMode()" class="hover:bg-white/20 px-3 py-1 rounded" id="darkModeBtn" data-i18n="btn_dark_mode">🌙 Modo Escuro</button>
             
@@ -556,8 +560,9 @@ $assetVersion = time();
     <!-- Comment Tooltip -->
     <div id="commentTooltip" class="comment-tooltip hidden"></div>
 
-    <!-- Hidden file input for CSV import -->
-    <input type="file" id="csvFileInput" accept=".csv" class="hidden" onchange="handleCSVImport(event)">
+    <!-- Hidden file inputs for Excel (.xlsx, .xls) and CSV import -->
+    <input type="file" id="spreadsheetFileInput" accept=".xlsx,.xls,.csv,.tsv,.ods" class="hidden" onchange="handleFileImport(event)">
+    <input type="file" id="csvFileInput" accept=".csv,.xlsx,.xls,.ods" class="hidden" onchange="handleFileImport(event)">
 
     <script>
         // Internationalization / Bilingue (PT / EN)
@@ -857,9 +862,9 @@ $assetVersion = time();
             }
         }
 
-        // Configuration
-        const ROWS = 100;
-        const COLS = 26;
+        // Configuration (Expansível dinamicamente para arquivos grandes)
+        let ROWS = 100;
+        let COLS = 26;
         
         // State
         let sheets = [{
@@ -2967,64 +2972,243 @@ $assetVersion = time();
             updateStatus('Gráfico baixado');
         }
         
-        // CSV Import/Export
-        function importCSV() {
-            document.getElementById('csvFileInput').click();
+        // ==================== Excel (.xlsx, .xls) & CSV Import / Export Engine ====================
+        function importSpreadsheet() {
+            const input = document.getElementById('spreadsheetFileInput') || document.getElementById('csvFileInput');
+            if (input) input.click();
         }
-        
-        function handleCSVImport(event) {
-            const file = event.target.files[0];
+        function importCSV() { importSpreadsheet(); }
+
+        async function handleFileImport(event) {
+            const file = event.target ? event.target.files[0] : event;
             if (!file) return;
-            
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                saveUndo();
-                const sheet = sheets[currentSheet];
-                const lines = e.target.result.split('\n');
-                
-                lines.forEach((line, row) => {
-                    const cells = line.split(/[,;]/);
-                    cells.forEach((value, col) => {
-                        if (value.trim()) {
-                            const cellId = getColName(col) + (row + 1);
-                            sheet.data[cellId] = { value: value.trim(), display: value.trim() };
+
+            const name = file.name.toLowerCase();
+            const docBaseName = file.name.replace(/\.[^/.]+$/, "");
+            const nameEl = document.getElementById('fileName');
+            if (nameEl) nameEl.value = docBaseName;
+
+            updateStatus(currentLang === 'en' ? `Opening ${file.name}...` : `Abrindo ${file.name}...`);
+
+            if (name.endsWith('.xlsx') || name.endsWith('.xls') || name.endsWith('.ods')) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        if (typeof XLSX === 'undefined') {
+                            alert(currentLang === 'en' ? 'Excel module loading, please try again.' : 'Módulo de leitura Excel em carregamento, tente novamente em instantes.');
+                            return;
                         }
+
+                        saveUndo();
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array', cellFormula: true, cellStyles: true });
+
+                        if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+                            alert('Nenhuma planilha encontrada dentro do arquivo Excel.');
+                            return;
+                        }
+
+                        let maxImportRow = 0;
+                        let maxImportCol = 0;
+                        const newSheets = [];
+
+                        workbook.SheetNames.forEach((sheetName) => {
+                            const ws = workbook.Sheets[sheetName];
+                            const newSheet = {
+                                name: sheetName,
+                                data: {},
+                                formats: {},
+                                comments: {},
+                                colWidths: {},
+                                rowHeights: {},
+                                hiddenRows: new Set(),
+                                hiddenCols: new Set(),
+                                frozenRow: 0,
+                                frozenCol: 0,
+                                conditionalFormats: [],
+                                filters: {}
+                            };
+
+                            for (let cellRef in ws) {
+                                if (cellRef.startsWith('!')) continue;
+                                const cellObj = ws[cellRef];
+                                if (!cellObj) continue;
+
+                                const match = cellRef.match(/^([A-Za-z]+)([0-9]+)$/);
+                                if (match) {
+                                    const cIdx = getColIndex(match[1].toUpperCase());
+                                    const rIdx = parseInt(match[2]) - 1;
+                                    if (rIdx > maxImportRow) maxImportRow = rIdx;
+                                    if (cIdx > maxImportCol) maxImportCol = cIdx;
+                                }
+
+                                let val = cellObj.v !== undefined ? String(cellObj.v) : '';
+                                let disp = cellObj.w !== undefined ? String(cellObj.w) : val;
+
+                                if (cellObj.f) {
+                                    val = '=' + cellObj.f;
+                                }
+
+                                newSheet.data[cellRef.toUpperCase()] = {
+                                    value: val,
+                                    display: disp
+                                };
+                            }
+                            newSheets.push(newSheet);
+                        });
+
+                        // Redimensiona grade se o arquivo for maior que 100 linhas / 26 colunas
+                        let needRecreate = false;
+                        if (maxImportRow + 10 > ROWS) {
+                            ROWS = Math.min(maxImportRow + 20, 2000);
+                            needRecreate = true;
+                        }
+                        if (maxImportCol + 5 > COLS) {
+                            COLS = Math.min(maxImportCol + 10, 100);
+                            needRecreate = true;
+                        }
+
+                        sheets = newSheets;
+                        currentSheet = 0;
+
+                        if (needRecreate) {
+                            createHeaders();
+                            createCells();
+                        }
+
+                        renderSheetTabs();
+                        loadSheetData();
+                        selectCell(document.querySelector('.cell'));
+                        updateStatus(currentLang === 'en' ? `✅ Excel loaded: ${file.name}` : `✅ Planilha Excel carregada: ${file.name}`);
+                    } catch (err) {
+                        console.error('Erro ao ler XLSX:', err);
+                        alert((currentLang === 'en' ? 'Error opening Excel file: ' : 'Erro ao abrir arquivo Excel: ') + (err.message || err));
+                    }
+                };
+                reader.readAsArrayBuffer(file);
+            } else {
+                // CSV / TXT
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    saveUndo();
+                    const sheet = sheets[currentSheet];
+                    const lines = e.target.result.split(/\r?\n/);
+
+                    lines.forEach((line, row) => {
+                        if (!line.trim()) return;
+                        const cells = line.split(/[,;\t]/);
+                        cells.forEach((value, col) => {
+                            if (value !== undefined) {
+                                const cleanVal = value.trim();
+                                if (cleanVal) {
+                                    const cellId = getColName(col) + (row + 1);
+                                    sheet.data[cellId] = { value: cleanVal, display: cleanVal };
+                                }
+                            }
+                        });
                     });
-                });
-                
-                loadSheetData();
-                updateStatus('CSV importado');
-            };
-            reader.readAsText(file);
-            event.target.value = '';
+
+                    loadSheetData();
+                    updateStatus(currentLang === 'en' ? '✅ CSV imported successfully' : '✅ CSV importado com sucesso');
+                };
+                reader.readAsText(file);
+            }
+
+            if (event.target) event.target.value = '';
         }
-        
+
+        function handleCSVImport(event) {
+            handleFileImport(event);
+        }
+
+        // Exportação Nativa .XLSX (Compatível 100% com Microsoft Excel, Google Planilhas e LibreOffice)
+        function exportXLSX() {
+            try {
+                if (typeof XLSX === 'undefined') {
+                    exportCSV();
+                    return;
+                }
+
+                const wb = XLSX.utils.book_new();
+
+                sheets.forEach((sheet, idx) => {
+                    const wsData = [];
+                    let maxR = 0, maxC = 0;
+
+                    for (let cellId in sheet.data) {
+                        const match = cellId.match(/^([A-Z]+)([0-9]+)$/);
+                        if (match) {
+                            const cIdx = getColIndex(match[1]);
+                            const rIdx = parseInt(match[2]) - 1;
+                            if (rIdx > maxR) maxR = rIdx;
+                            if (cIdx > maxC) maxC = cIdx;
+                        }
+                    }
+
+                    for (let r = 0; r <= Math.max(maxR, 9); r++) {
+                        const row = [];
+                        for (let c = 0; c <= Math.max(maxC, 9); c++) {
+                            const cellId = getColName(c) + (r + 1);
+                            const cellObj = sheet.data[cellId];
+                            row.push(cellObj ? (cellObj.value || '') : '');
+                        }
+                        wsData.push(row);
+                    }
+
+                    const ws = XLSX.utils.aoa_to_sheet(wsData);
+                    const safeSheetName = (sheet.name || `Planilha${idx + 1}`).substring(0, 31);
+                    XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+                });
+
+                const rawName = document.getElementById('fileName').value || 'Pasta1';
+                const fileName = rawName.replace(/\.[^/.]+$/, "") + '.xlsx';
+                XLSX.writeFile(wb, fileName);
+                updateStatus(currentLang === 'en' ? '💾 Excel .XLSX exported' : '💾 Planilha .XLSX exportada');
+            } catch (err) {
+                console.error('Erro ao exportar XLSX:', err);
+                exportCSV();
+            }
+        }
+
         function exportCSV() {
             const sheet = sheets[currentSheet];
             let csv = '';
-            
+
             for (let r = 0; r < ROWS; r++) {
                 const row = [];
                 let hasData = false;
-                
+
                 for (let c = 0; c < COLS; c++) {
                     const cellId = getColName(c) + (r + 1);
                     const value = sheet.data[cellId]?.value || '';
-                    row.push(value);
+                    row.push(value.includes(';') ? `"${value}"` : value);
                     if (value) hasData = true;
                 }
-                
+
                 if (hasData) csv += row.join(';') + '\n';
             }
-            
+
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
-            link.download = document.getElementById('fileName').value + '.csv';
+            const rawName = document.getElementById('fileName').value || 'Pasta1';
+            link.download = rawName.replace(/\.[^/.]+$/, "") + '.csv';
             link.click();
-            
-            updateStatus('CSV exportado');
+
+            updateStatus(currentLang === 'en' ? '💾 CSV exported' : '💾 CSV exportado');
         }
+
+        // Suporte a Arrastar e Soltar (Drag & Drop) de planilhas Excel / CSV direto na janela
+        window.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        });
+        window.addEventListener('drop', (e) => {
+            e.preventDefault();
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                handleFileImport(e.dataTransfer.files[0]);
+            }
+        });
         
         // Local Storage
         function saveToLocalStorage() {
