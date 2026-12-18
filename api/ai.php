@@ -9,12 +9,11 @@ declare(strict_types=1);
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+$_fouruOrigin = $_SERVER['HTTP_ORIGIN'] ?? ''; if ($_fouruOrigin !== '' && (in_array($_fouruOrigin, ['https://4u.ia.br','https://www.4u.ia.br'], true) || str_starts_with($_fouruOrigin, 'chrome-extension://') || str_starts_with($_fouruOrigin, 'http://localhost') || str_starts_with($_fouruOrigin, 'http://127.0.0.1'))) { header('Access-Control-Allow-Origin: ' . $_fouruOrigin); header('Vary: Origin'); }
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
-require_once __DIR__ . '/config.php';
-require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/../../api/groq_helper.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -22,35 +21,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    jsonError('Método não permitido. Utilize POST.', 405);
+    http_response_code(405);
+    echo json_encode(['error' => 'Método não permitido. Utilize POST.']);
+    exit;
 }
 
-// Autenticação Obrigatória no Ecossistema 4U
-$user = verifyAuthToken();
-$userId = (int)$user['id'];
-$userEmail = strtolower($user['email'] ?? '');
-$isVip = in_array($userEmail, ADMIN_EMAILS);
+office_groq_rate_limit(30);
 
 $rawInput = file_get_contents('php://input');
 $data = json_decode($rawInput, true);
 
 if (!$data || !isset($data['action'])) {
-    jsonError('Requisição inválida. O parâmetro "action" é obrigatório.', 400);
+    http_response_code(400);
+    echo json_encode(['error' => 'Requisição inválida. O parâmetro "action" é obrigatório.']);
+    exit;
 }
 
 $action = trim($data['action']);
 
-// Dedução de Crédito 4U
-if (!$isVip) {
-    $deducted = deductUserCredit($userId, 1);
-    if (!$deducted) {
-        jsonError('Créditos insuficientes na sua conta 4U. Recarregue seus créditos para usar o Assistente IA.', 402);
-    }
-}
-
-$apiKey = defined('OPENAI_API_KEY') ? OPENAI_API_KEY : '';
+$apiKey = office_get_groq_key();
 if (empty($apiKey)) {
-    jsonError('Chave da OpenAI não configurada no servidor.', 500);
+    http_response_code(422);
+    echo json_encode(['error' => 'Chave da API Groq não configurada no servidor.', 'code' => 'upstream_ai_unavailable', 'fallbackSuggested' => true]);
+    exit;
 }
 
 try {
@@ -77,49 +70,20 @@ try {
     }
 } catch (Throwable $e) {
     error_log('[ExcelClone AI] Erro: ' . $e->getMessage());
-    jsonError('Erro no Assistente IA: ' . $e->getMessage(), 500);
+    http_response_code(422);
+    echo json_encode([
+        'error' => 'Erro no Assistente IA: ' . $e->getMessage(),
+        'code' => 'upstream_ai_unavailable',
+        'fallbackSuggested' => true
+    ]);
 }
 
 /**
- * Chama a API da OpenAI com retorno em JSON
+ * Chama a API da Groq Cloud com retorno em JSON
  */
 function callOpenAiChat(array $messages, string $apiKey, float $temperature = 0.3, int $maxTokens = 2000): array
 {
-    $ch = curl_init('https://api.openai.com/v1/chat/completions');
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_HTTPHEADER => [
-            'Content-Type: application/json',
-            'Authorization: Bearer ' . $apiKey
-        ],
-        CURLOPT_POSTFIELDS => json_encode([
-            'model' => OPENAI_MODEL,
-            'messages' => $messages,
-            'temperature' => $temperature,
-            'max_tokens' => $maxTokens,
-            'response_format' => ['type' => 'json_object']
-        ]),
-        CURLOPT_TIMEOUT => 45
-    ]);
-
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlErr = curl_error($ch);
-    curl_close($ch);
-
-    if ($curlErr) {
-        throw new Exception("Falha de conexão com a OpenAI: {$curlErr}");
-    }
-
-    if ($httpCode !== 200) {
-        $errJson = json_decode($response ?: '', true);
-        $msg = $errJson['error']['message'] ?? "HTTP {$httpCode}";
-        throw new Exception("Erro da OpenAI ({$httpCode}): {$msg}");
-    }
-
-    $resArr = json_decode($response ?: '', true);
-    $content = $resArr['choices'][0]['message']['content'] ?? '{}';
+    $content = office_groq_chat($messages, true, $temperature, $maxTokens);
     return json_decode($content, true) ?: [];
 }
 

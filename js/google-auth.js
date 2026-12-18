@@ -244,43 +244,12 @@ const GoogleAuth = {
         return this.ADMIN_EMAILS.includes(this.currentUser.email.toLowerCase().trim());
     },
 
-    hasCredits(cost = 1) {
-        if (this.isAdmin()) return true;
-        return this.credits >= cost;
+    hasCredits() {
+        return true;
     },
 
-    async consumeCredit(cost = 1, tool = 'PointClone') {
-        if (this.isAdmin()) {
-            this.updateCreditsBadge();
-            return true;
-        }
-
-        try {
-            const res = await fetch('api/credits.php', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${this.token}`
-                },
-                body: JSON.stringify({ cost, tool })
-            });
-
-            const data = await res.json();
-            if (data.success) {
-                this.credits = data.credits_remaining;
-                localStorage.setItem(this.STORAGE_CREDITS, String(this.credits));
-                this.updateCreditsBadge();
-                return true;
-            } else {
-                this.openCreditsModal('insufficient');
-                return false;
-            }
-        } catch (e) {
-            this.credits = Math.max(0, this.credits - cost);
-            localStorage.setItem(this.STORAGE_CREDITS, String(this.credits));
-            this.updateCreditsBadge();
-            return true;
-        }
+    async consumeCredit() {
+        return true;
     },
 
     // 7. RENDERIZAÇÃO DA INTERFACE (HEADER)
@@ -292,15 +261,21 @@ const GoogleAuth = {
 
         if (!this.isLoggedIn()) {
             container.innerHTML = `
-                <button onclick="GoogleAuth.signIn()" class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white hover:bg-gray-100 text-gray-800 font-bold text-xs shadow-sm border border-gray-300 transition-all cursor-pointer" title="${isEn ? 'Sign in with Google to sync 4U credits' : 'Entrar com Conta Google e sincronizar créditos 4U'}">
-                    <svg viewBox="0 0 24 24" width="13" height="13">
-                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-                    </svg>
-                    <span>${isEn ? 'Google Login' : 'Entrar com Google'}</span>
-                </button>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="GoogleAuth.openCreditsModal('support')" class="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-400 font-extrabold text-xs shadow-sm hover:border-amber-400 transition-all cursor-pointer" title="${isEn ? '100% Free — Support / Donate' : '100% Gratuito — Apoiar / Doar'}">
+                        <span>☕</span>
+                        <span>${isEn ? 'Support' : 'Apoiar'}</span>
+                    </button>
+                    <button onclick="GoogleAuth.signIn()" class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white hover:bg-gray-100 text-gray-800 font-bold text-xs shadow-sm border border-gray-300 transition-all cursor-pointer" title="${isEn ? 'Sign in with Google' : 'Entrar com Conta Google'}">
+                        <svg viewBox="0 0 24 24" width="13" height="13">
+                            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+                            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+                        </svg>
+                        <span>${isEn ? 'Google Login' : 'Entrar com Google'}</span>
+                    </button>
+                </div>
             `;
         } else {
             const avatar = this.currentUser.picture || 'https://www.gravatar.com/avatar/?d=mp';
@@ -309,11 +284,10 @@ const GoogleAuth = {
 
             container.innerHTML = `
                 <div class="relative flex items-center gap-1.5">
-                    <!-- Badge de Créditos do Ecossistema 4U -->
-                    <button onclick="GoogleAuth.openCreditsModal()" class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-400 font-extrabold text-xs shadow-sm hover:border-amber-400 transition-all cursor-pointer" title="${isEn ? 'Your credits across the 4U ecosystem' : 'Seus créditos válidos em todo o ecossistema 4U'}">
-                        <span class="text-xs">💎</span>
-                        <span id="creditsCountDisplay">${creditsText}</span>
-                        <span class="text-[9px] uppercase font-bold tracking-wider">${isEn ? 'cr' : 'créd'}</span>
+                    <!-- Botão Apoiar / Doar -->
+                    <button onclick="GoogleAuth.openCreditsModal('support')" class="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-400 font-extrabold text-xs shadow-sm hover:border-amber-400 transition-all cursor-pointer" title="${isEn ? '100% Free — Support / Donate' : '100% Gratuito — Apoiar / Doar'}">
+                        <span class="text-xs">☕</span>
+                        <span id="creditsCountDisplay">${isEn ? 'Support' : 'Apoiar'}</span>
                     </button>
 
                     <!-- Botão Perfil Usuário -->
@@ -337,10 +311,14 @@ const GoogleAuth = {
                         </div>
 
                         <div class="py-2 space-y-1">
-                            <div class="flex items-center justify-between text-xs px-2 py-1 rounded bg-gray-100">
-                                <span class="text-gray-500">${isEn ? '4U Balance:' : 'Saldo 4U:'}</span>
-                                <span class="font-extrabold text-amber-600">${this.isAdmin() ? '∞ VIP' : `${this.credits} ${isEn ? 'credits' : 'créditos'}`}</span>
+                            <div class="flex items-center justify-between text-xs px-2 py-1 rounded bg-emerald-50 border border-emerald-200">
+                                <span class="text-emerald-800">${isEn ? 'Free AI:' : 'IA Gratuita:'}</span>
+                                <span class="font-extrabold text-emerald-700">⚡ Local + ☁️ Groq</span>
                             </div>
+                            <button onclick="GoogleAuth.openCreditsModal('support'); GoogleAuth.closeUserDropdown();" class="w-full flex items-center justify-between px-2 py-1.5 rounded text-xs font-bold text-amber-700 bg-amber-500/10 hover:bg-amber-500/20 transition-colors cursor-pointer">
+                                <span>☕ ${isEn ? 'Support / Donate (Optional)' : 'Apoiar / Doar (Opcional)'}</span>
+                                <span>❤️</span>
+                            </button>
                             <a href="../index.php" class="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-gray-700 hover:bg-gray-100 transition-colors">
                                 <i class="fa-solid fa-th-large text-gray-400"></i>
                                 <span>${isEn ? 'OfficeClone Suite' : 'Suíte OfficeClone'}</span>
@@ -439,8 +417,8 @@ const GoogleAuth = {
         if (modal) modal.classList.add('hidden');
     },
 
-    // 9. MODAL DE CRÉDITOS & RECARGA
-    openCreditsModal(type = 'info') {
+    // 9. MODAL DE APOIO & DOAÇÃO VOLUNTÁRIA (100% GRATUITO)
+    openCreditsModal(type = 'support') {
         let modal = document.getElementById('creditsInfoModal');
         const isEn = this.getLang() === 'en';
 
@@ -451,41 +429,41 @@ const GoogleAuth = {
             document.body.appendChild(modal);
         }
 
-        const isInsuf = (type === 'insufficient');
-        const creditsText = this.isAdmin() ? '∞ VIP' : `${this.credits}`;
-
         modal.innerHTML = `
             <div class="bg-white border border-gray-300 rounded-2xl p-6 max-w-md w-full shadow-2xl relative text-left">
                 <button onclick="GoogleAuth.closeCreditsModal()" class="absolute top-4 right-4 text-gray-400 hover:text-gray-700 font-bold text-sm">✕</button>
                 
                 <div class="flex items-center gap-3 mb-4">
-                    <div class="w-12 h-12 rounded-2xl ${isInsuf ? 'bg-rose-500/10 text-rose-500' : 'bg-amber-500/10 text-amber-500'} flex items-center justify-center text-xl">
-                        ${isInsuf ? '⚠️' : '💎'}
+                    <div class="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center text-xl">
+                        ☕
                     </div>
                     <div>
                         <h3 class="text-base font-extrabold text-gray-900">
-                            ${isInsuf ? (isEn ? 'Insufficient Credits' : 'Créditos Insuficientes') : (isEn ? '4U Ecosystem Credits' : 'Créditos do Ecossistema 4U')}
+                            ${isEn ? 'Support / Donate — OfficeClone' : 'Apoiar / Doar — OfficeClone'}
                         </h3>
-                        <p class="text-xs text-gray-500">
-                            ${isEn ? 'Valid across PointClone, WordClone, ExcelClone, FreePDF, KeepAi and more' : 'Válidos no PointClone, WordClone, ExcelClone, FreePDF, KeepAi e todo o 4U'}
+                        <p class="text-xs text-emerald-600 font-bold">
+                            ${isEn ? '100% Free • Voluntary Support' : '100% Gratuito • Apoio Voluntário'}
                         </p>
                     </div>
                 </div>
 
-                <div class="bg-gray-100 p-3.5 rounded-xl border border-gray-200 mb-4 flex items-center justify-between">
-                    <span class="text-xs text-gray-600">${isEn ? 'Current Balance:' : 'Seu Saldo Atual:'}</span>
-                    <span class="text-sm font-extrabold text-amber-600">${creditsText} ${isEn ? 'credits' : 'créditos'}</span>
+                <div class="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 mb-4 flex items-center justify-between">
+                    <span class="text-xs text-emerald-800 font-semibold">${isEn ? 'Free AI Engines:' : 'IAs Gratuitas Ativas:'}</span>
+                    <span class="text-xs font-extrabold text-emerald-700">⚡ Local + ☁️ Groq Cloud</span>
                 </div>
 
                 <p class="text-xs text-gray-600 mb-4 leading-relaxed">
                     ${isEn 
-                        ? 'Unified credits can be used in any application within the 4U.IA.BR ecosystem.' 
-                        : 'Os créditos unificados são compartilhados e válidos em todos os aplicativos do ecossistema 4U.IA.BR.'}
+                        ? 'All editors and both AI engines (Fast Local + Groq Cloud) are completely free with zero credits required. If OfficeClone helps your daily work, consider a voluntary donation:' 
+                        : 'Todos os editores e as duas IAs (IA Local Rápida e Groq Cloud) são 100% gratuitos, sem precisar de créditos. Se o OfficeClone ajuda você no dia a dia, considere apoiar o projeto:'}
                 </p>
 
                 <div class="space-y-2">
-                    <a href="https://4u.ia.br/app/office/keepai/" target="_blank" class="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-white rounded-xl text-xs font-bold shadow-md transition-all">
-                        <span>💎 ${isEn ? 'Get More Credits (KeepAi)' : 'Adquirir Mais Créditos (KeepAi)'}</span>
+                    <a href="https://www.paypal.com/ncp/payment/L7YRCS984T33N" target="_blank" rel="noopener noreferrer" class="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-white rounded-xl text-xs font-bold shadow-md transition-all">
+                        <span>☕ ${isEn ? 'Make a Free Donation via PayPal' : 'Fazer Doação Livre via PayPal'}</span>
+                    </a>
+                    <a href="../word/" class="w-full flex items-center justify-center gap-2 py-2 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all">
+                        <span>🇧🇷 ${isEn ? 'Support via PIX (OfficeClone)' : 'Apoiar via PIX (Portal OfficeClone)'}</span>
                     </a>
                     <button onclick="GoogleAuth.closeCreditsModal()" class="w-full py-2 text-center text-xs text-gray-500 hover:text-gray-700">
                         ${isEn ? 'Close' : 'Fechar'}

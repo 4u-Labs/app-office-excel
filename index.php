@@ -14,6 +14,10 @@ $assetVersion = time();
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="js/xlsx.full.min.js?v=<?= $assetVersion ?>"></script>
     <script src="js/google-auth.js?v=<?= $assetVersion ?>"></script>
+    <script src="../js/office-cloud.js?v=<?= $assetVersion ?>"></script>
+    <script src="js/excel-pro.js?v=<?= $assetVersion ?>"></script>
+    <script src="../js/office-local-ai-core.js?v=<?= $assetVersion ?>"></script>
+    <script src="js/excel-local-ai.js?v=<?= $assetVersion ?>"></script>
     <script src="js/excel-ai.js?v=<?= $assetVersion ?>"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
@@ -43,6 +47,11 @@ $assetVersion = time();
             --cell-range: #047857;
         }
         
+        html, body {
+            overflow-x: hidden;
+            max-width: 100%;
+        }
+
         body {
             background-color: var(--bg-secondary);
             color: var(--text-primary);
@@ -350,6 +359,8 @@ $assetVersion = time();
         .footer-a { transition: all 0.2s; text-decoration: none; color: inherit; }
         .footer-a:hover { color: #217346; opacity: 1; }
     </style>
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261120-2">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico?v=20261120-2">
 </head>
 <body class="overflow-hidden">
     <!-- Top Bar -->
@@ -377,7 +388,8 @@ $assetVersion = time();
             <div class="h-4 w-px bg-white/30 mx-0.5"></div>
             <button onclick="showFindReplace()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_find" data-i18n-title="tip_find" title="Buscar (Ctrl+F)">🔍 Buscar</button>
             <button onclick="showChartModal()" class="hover:bg-white/20 px-3 py-1 rounded" data-i18n="btn_chart">📊 Gráfico</button>
-            <button onclick="importSpreadsheet()" class="hover:bg-white/20 px-2.5 py-1 rounded flex items-center gap-1 font-semibold cursor-pointer" data-i18n-title="tip_import" title="Importar arquivo Excel (.xlsx, .xls) ou CSV">📁 <span data-i18n="btn_import">Importar (.xlsx)</span></button>
+            <button onclick="importSpreadsheet()" class="hover:bg-white/20 px-2.5 py-1 rounded flex items-center gap-1 font-semibold cursor-pointer" data-i18n-title="tip_import" title="Abrir Planilha (.xlsx, .xls, .ods, .csv, .tsv, .xlsm, .numbers...)">📁 <span data-i18n="btn_import">Abrir Planilha</span></button>
+            <button onclick="ExcelPro.openCloudModal(window.ExcelProHost)" class="bg-sky-600/90 hover:bg-sky-500 px-2.5 py-1 rounded text-white font-bold flex items-center gap-1 border border-sky-300/40 shadow-sm cursor-pointer" data-i18n="btn_cloud" title="Salvar e Abrir no OfficeCloud">☁️ Nuvem</button>
             <div class="inline-flex rounded bg-black/20 p-0.5 border border-white/20">
                 <button onclick="exportXLSX()" class="hover:bg-white/20 px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1 cursor-pointer" data-i18n-title="tip_export_xlsx" title="Exportar planilha como Excel Oficial (.xlsx)">💾 <span data-i18n="btn_export">Salvar (.xlsx)</span></button>
                 <button onclick="exportCSV()" class="hover:bg-white/20 px-1.5 py-0.5 rounded text-xs opacity-75 hover:opacity-100 cursor-pointer" title="Exportar formato texto CSV (.csv)">.csv</button>
@@ -486,6 +498,13 @@ $assetVersion = time();
             <button onclick="sortAsc()" class="toolbar-btn text-sm" data-i18n-title="tip_sort_asc" title="Ordenar A-Z">↑AZ</button>
             <button onclick="sortDesc()" class="toolbar-btn text-sm" data-i18n-title="tip_sort_desc" title="Ordenar Z-A">↓ZA</button>
             <button onclick="toggleFilter()" class="toolbar-btn text-sm" data-i18n-title="tip_filter" title="Filtrar">🔽</button>
+            <button onclick="ExcelPro.openBordersMenu(window.ExcelProHost)" class="toolbar-btn text-sm" data-i18n-title="tip_borders" title="Bordas da Seleção">⊞</button>
+            <button onclick="ExcelPro.toggleMergeSelected(window.ExcelProHost)" class="toolbar-btn text-sm font-semibold" data-i18n="btn_merge" title="Mesclar e Centralizar">⇄ Mesclar</button>
+            <button onclick="ExcelPro.toggleWrapSelected(window.ExcelProHost)" class="toolbar-btn text-sm font-semibold" data-i18n="btn_wrap" title="Quebrar Texto Automaticamente">↩ Quebrar</button>
+            <button onclick="ExcelPro.openValidationModal(window.ExcelProHost)" class="toolbar-btn text-sm font-semibold" data-i18n="btn_validation" title="Validação de Dados / Lista Suspensa">☑ Lista</button>
+            <button onclick="ExcelPro.openPivotModal(window.ExcelProHost)" class="toolbar-btn text-sm font-semibold" data-i18n="btn_pivot" title="Gerar Tabela Dinâmica (Pivot Table)">🧮 Dinâmica</button>
+            <button onclick="ExcelPro.removeDuplicates(window.ExcelProHost)" class="toolbar-btn text-sm font-semibold" data-i18n="btn_dedup" title="Remover Linhas Duplicadas">🧹 Duplic.</button>
+            <button onclick="ExcelPro.openTextToColsModal(window.ExcelProHost)" class="toolbar-btn text-sm font-semibold" data-i18n="btn_splitcols" title="Texto para Colunas">↔ Colunas</button>
             
             <div class="w-px h-6 bg-gray-300 mx-1"></div>
             
@@ -498,8 +517,17 @@ $assetVersion = time();
                 <option value="MAX">MÁXIMO / MAX</option>
                 <option value="MIN">MÍNIMO / MIN</option>
                 <option value="IF">SE / IF</option>
+                <option value="IFERROR">SEERRO / IFERROR</option>
                 <option value="VLOOKUP">PROCV / VLOOKUP</option>
-                <option value="CONCATENATE">CONCATENAR / CONCATENATE</option>
+                <option value="XLOOKUP">PROCX / XLOOKUP</option>
+                <option value="INDEX">ÍNDICE / INDEX</option>
+                <option value="MATCH">CORRESP / MATCH</option>
+                <option value="SUMIFS">SOMASES / SUMIFS</option>
+                <option value="COUNTIFS">CONT.SES / COUNTIFS</option>
+                <option value="PMT">PGTO / PMT</option>
+                <option value="TODAY">HOJE / TODAY</option>
+                <option value="DATEDIF">DATEDIF</option>
+                <option value="CONCATENATE">CONCATENAR / CONCAT</option>
                 <option value="COUNTIF">CONT.SE / COUNTIF</option>
                 <option value="SUMIF">SOMASE / SUMIF</option>
             </select>
@@ -560,9 +588,9 @@ $assetVersion = time();
     <!-- Comment Tooltip -->
     <div id="commentTooltip" class="comment-tooltip hidden"></div>
 
-    <!-- Hidden file inputs for Excel (.xlsx, .xls) and CSV import -->
-    <input type="file" id="spreadsheetFileInput" accept=".xlsx,.xls,.csv,.tsv,.ods" class="hidden" onchange="handleFileImport(event)">
-    <input type="file" id="csvFileInput" accept=".csv,.xlsx,.xls,.ods" class="hidden" onchange="handleFileImport(event)">
+    <!-- Hidden file inputs for Spreadsheets (.xlsx, .xls, .ods, .csv, .numbers, etc.) -->
+    <input type="file" id="spreadsheetFileInput" accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.fods,.csv,.tsv,.tab,.txt,.xml,.numbers,.sxc,.dif" class="hidden" onchange="handleFileImport(event)">
+    <input type="file" id="csvFileInput" accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.fods,.csv,.tsv,.tab,.txt,.xml,.numbers,.sxc,.dif" class="hidden" onchange="handleFileImport(event)">
 
     <script>
         // Internationalization / Bilingue (PT / EN)
@@ -579,7 +607,8 @@ $assetVersion = time();
                 btn_ai_formula: "IA Fórmula",
                 tip_ai_formula: "Gerar ou Explicar Fórmula com Inteligência Artificial",
                 btn_chart: "📊 Gráfico",
-                btn_import: "📁 Importar",
+                btn_import: "📁 Abrir Planilha",
+                tip_import: "Abrir Planilha (.xlsx, .xls, .ods, .csv, .tsv, .xlsm, .numbers...)",
                 btn_export: "💾 Exportar",
                 btn_print: "🖨️ Imprimir",
                 btn_dark_mode: "🌙 Modo Escuro",
@@ -676,6 +705,14 @@ $assetVersion = time();
                 stat_avg: "Média",
                 stat_count: "Contagem",
                 stat_sum: "Soma",
+                btn_cloud: "☁️ Nuvem",
+                btn_merge: "⇄ Mesclar",
+                btn_wrap: "↩ Quebrar",
+                btn_validation: "☑ Lista",
+                btn_pivot: "🧮 Dinâmica",
+                btn_dedup: "🧹 Duplic.",
+                btn_splitcols: "↔ Colunas",
+                tip_borders: "Bordas da Seleção",
                 footer_rights: "© 2026 4U.IA.BR - Todos os direitos reservados"
             },
             en: {
@@ -690,7 +727,8 @@ $assetVersion = time();
                 btn_ai_formula: "AI Formula",
                 tip_ai_formula: "Generate or Explain Formula with Artificial Intelligence",
                 btn_chart: "📊 Chart",
-                btn_import: "📁 Import",
+                btn_import: "📁 Open Sheet",
+                tip_import: "Open Spreadsheet (.xlsx, .xls, .ods, .csv, .tsv, .xlsm, .numbers...)",
                 btn_export: "💾 Export",
                 btn_print: "🖨️ Print",
                 btn_dark_mode: "🌙 Dark Mode",
@@ -787,6 +825,14 @@ $assetVersion = time();
                 stat_avg: "Average",
                 stat_count: "Count",
                 stat_sum: "Sum",
+                btn_cloud: "☁️ Cloud",
+                btn_merge: "⇄ Merge",
+                btn_wrap: "↩ Wrap",
+                btn_validation: "☑ Validate",
+                btn_pivot: "🧮 Pivot",
+                btn_dedup: "🧹 Dedup",
+                btn_splitcols: "↔ Split",
+                tip_borders: "Cell Borders",
                 footer_rights: "© 2026 4U.IA.BR - All rights reserved"
             }
         };
@@ -879,9 +925,37 @@ $assetVersion = time();
             frozenRow: 0,
             frozenCol: 0,
             conditionalFormats: [],
-            filters: {}
+            filters: {},
+            merges: [],
+            validations: {},
+            charts: []
         }];
         let currentSheet = 0;
+
+        window.ExcelProHost = {
+            getSheets: () => sheets,
+            setSheets: (s) => { sheets = s; },
+            getCurrentSheetIdx: () => currentSheet,
+            setCurrentSheetIdx: (i) => { currentSheet = i; },
+            getSelectedCell: () => selectedCell,
+            getSelectedRange: () => selectedRange,
+            saveUndo: () => saveUndo(),
+            renderSheetTabs: () => renderSheetTabs(),
+            createHeaders: () => createHeaders(),
+            createCells: () => createCells(),
+            loadSheetData: () => loadSheetData(),
+            updateDependentCells: () => updateDependentCells(),
+            updateStatus: (msg) => updateStatus(msg),
+            applyFormatToCell: (c, f) => applyFormatToCell(c, f),
+            saveToLocalStorage: () => saveToLocalStorage(),
+            parseNumericValue: (v) => parseNumericValue(v),
+            getColName: (c) => getColName(c),
+            getColIndex: (n) => getColIndex(n),
+            formatValue: (v, f) => formatValue(v, f),
+            closeModal: () => closeModal(),
+            getLang: () => currentLang,
+            extractChartData: (r) => extractChartData(r)
+        };
         let selectedCell = null;
         let selectedRange = { start: null, end: null };
         let clipboard = null;
@@ -911,6 +985,21 @@ $assetVersion = time();
             setupEventListeners();
             if (window.GoogleAuth && typeof GoogleAuth.init === 'function') {
                 GoogleAuth.init();
+            }
+            if (window.OfficeCloud && typeof OfficeCloud.autoLoadFromUrl === 'function') {
+                OfficeCloud.autoLoadFromUrl(async (doc) => {
+                    const parsed = typeof doc.payload === 'string' ? JSON.parse(doc.payload) : doc.payload;
+                    if (parsed && Array.isArray(parsed.sheets)) {
+                        const fn = document.getElementById('fileName');
+                        if (fn) fn.value = doc.title || parsed.fileName || 'Pasta1';
+                        sheets = parsed.sheets.map(s => normalizeSheetData(s)).filter(Boolean);
+                        currentSheet = 0;
+                        renderSheetTabs();
+                        createHeaders();
+                        createCells();
+                        updateDependentCells();
+                    }
+                });
             }
         }
         
@@ -1058,6 +1147,11 @@ $assetVersion = time();
             }
             dataBody.innerHTML = html;
             loadSheetData();
+            if (window.ExcelPro) {
+                ExcelPro.applyMergesToDom(sheet);
+                ExcelPro.renderValidationWidgets(window.ExcelProHost);
+                ExcelPro.renderFloatingCharts(window.ExcelProHost);
+            }
         }
         
         function loadSheetData() {
@@ -1107,6 +1201,9 @@ $assetVersion = time();
             if (format.border) {
                 cell.style.border = '1px solid #000';
             }
+            if (window.ExcelPro) {
+                ExcelPro.applyExtendedCellFormat(cell, format);
+            }
         }
         
         function applyConditionalFormat(cell, value) {
@@ -1152,6 +1249,34 @@ $assetVersion = time();
                     case 'notEmpty':
                         match = value && value !== '';
                         break;
+                    case 'dataBar': {
+                        if (!isNaN(numValue)) {
+                            const maxV = parseNumericValue(cf.value) || 100;
+                            const pct = Math.max(0, Math.min(100, (numValue / Math.max(1e-9, maxV)) * 100));
+                            cell.style.background = `linear-gradient(90deg, ${cf.bgColor || 'rgba(16,185,129,0.35)'} ${pct.toFixed(1)}%, transparent ${pct.toFixed(1)}%)`;
+                        }
+                        break;
+                    }
+                    case 'colorScale': {
+                        if (!isNaN(numValue)) {
+                            const maxV = parseNumericValue(cf.value) || 100;
+                            const tRatio = Math.max(0, Math.min(1, numValue / Math.max(1e-9, maxV)));
+                            const hue = Math.round(tRatio * 120);
+                            cell.style.backgroundColor = `hsla(${hue}, 80%, 75%, 0.65)`;
+                        }
+                        break;
+                    }
+                    case 'duplicates': {
+                        const txt = String(value ?? '').trim();
+                        if (txt !== '') {
+                            let seen = 0;
+                            for (const obj of Object.values(sheet.data || {})) {
+                                if (String(obj?.value ?? '').trim() === txt) seen++;
+                            }
+                            if (seen > 1) match = true;
+                        }
+                        break;
+                    }
                 }
                 
                 if (match) {
@@ -1520,6 +1645,17 @@ $assetVersion = time();
             
             const fillHandle = cell.querySelector('.fill-handle');
             
+            if (value !== '' && !value.startsWith('=') && window.ExcelPro) {
+                const vCheck = ExcelPro.validateCellInput(sheet, cellId, value);
+                if (vCheck !== true) {
+                    alert(vCheck);
+                    const old = sheet.data[cellId]?.display ?? sheet.data[cellId]?.value ?? '';
+                    cell.textContent = old;
+                    if (fillHandle) cell.appendChild(fillHandle);
+                    return;
+                }
+            }
+
             if (value === '') {
                 delete sheet.data[cellId];
                 cell.textContent = '';
@@ -1553,6 +1689,13 @@ $assetVersion = time();
         }
         
         function evaluateFormula(formula, currentCellId) {
+            if (window.ExcelPro) {
+                return ExcelPro.evaluateFormula(formula, {
+                    sheets,
+                    currentSheet,
+                    currentCellId
+                });
+            }
             try {
                 let expr = formula.substring(1).toUpperCase().trim();
                 const sheet = sheets[currentSheet];
@@ -1799,6 +1942,9 @@ $assetVersion = time();
                         if (fillHandle) cell.appendChild(fillHandle);
                     }
                 }
+            }
+            if (window.ExcelPro) {
+                ExcelPro.renderFloatingCharts(window.ExcelProHost);
             }
         }
         
@@ -2294,6 +2440,9 @@ $assetVersion = time();
         }
         
         function adjustFormulaReferences(formula, rowDelta, colDelta) {
+            if (window.ExcelPro) {
+                return ExcelPro.adjustFormulaReferences(formula, rowDelta, colDelta);
+            }
             return formula.replace(/([A-Z]+)(\d+)/gi, (match, col, row) => {
                 const newCol = getColName(getColIndex(col.toUpperCase()) + colDelta);
                 const newRow = parseInt(row) + rowDelta;
@@ -2533,6 +2682,9 @@ $assetVersion = time();
                                 <option value="contains">${t.cf_contains}</option>
                                 <option value="empty">${t.cf_empty}</option>
                                 <option value="notEmpty">${t.cf_not_empty}</option>
+                                <option value="dataBar">${currentLang === 'en' ? 'Data Bar (Progress)' : 'Barra de Dados (Progresso)'}</option>
+                                <option value="colorScale">${currentLang === 'en' ? 'Color Scale (Red → Green)' : 'Escala de Cores (Vermelho → Verde)'}</option>
+                                <option value="duplicates">${currentLang === 'en' ? 'Highlight Duplicates' : 'Destacar Duplicados'}</option>
                             </select>
                         </div>
                         <div>
@@ -2868,6 +3020,7 @@ $assetVersion = time();
                     </div>
                     <div class="mt-4 flex gap-2 justify-end border-t pt-3">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded text-xs font-medium cursor-pointer">${t.cf_cancel}</button>
+                        <button type="button" onclick="ExcelPro.insertFloatingChartFromModal(window.ExcelProHost)" class="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold shadow transition cursor-pointer">📌 ${currentLang === 'en' ? 'Insert on Sheet' : 'Inserir na Planilha'}</button>
                         <button type="button" onclick="downloadChart()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold shadow transition cursor-pointer">${t.chart_download}</button>
                     </div>
                 </div>
@@ -2979,6 +3132,118 @@ $assetVersion = time();
         }
         function importCSV() { importSpreadsheet(); }
 
+        function loadWorkbookData(workbook, fileName) {
+            if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+                alert('Nenhuma planilha encontrada dentro do arquivo.');
+                return;
+            }
+
+            let maxImportRow = 0;
+            let maxImportCol = 0;
+            const newSheets = [];
+
+            workbook.SheetNames.forEach((sheetName) => {
+                const ws = workbook.Sheets[sheetName];
+                if (!ws) return;
+                const newSheet = {
+                    name: sheetName,
+                    data: {},
+                    formats: {},
+                    comments: {},
+                    colWidths: {},
+                    rowHeights: {},
+                    hiddenRows: new Set(),
+                    hiddenCols: new Set(),
+                    frozenRow: 0,
+                    frozenCol: 0,
+                    conditionalFormats: [],
+                    filters: {},
+                    merges: Array.isArray(ws['!merges']) ? ws['!merges'].map(m => ({ s: { r: m.s.r, c: m.s.c }, e: { r: m.e.r, c: m.e.c } })) : [],
+                    validations: {},
+                    charts: []
+                };
+
+                for (let cellRef in ws) {
+                    if (cellRef.startsWith('!')) continue;
+                    const cellObj = ws[cellRef];
+                    if (!cellObj) continue;
+
+                    const match = cellRef.match(/^([A-Za-z]+)([0-9]+)$/);
+                    if (match) {
+                        const cIdx = getColIndex(match[1].toUpperCase());
+                        const rIdx = parseInt(match[2]) - 1;
+                        if (rIdx > maxImportRow) maxImportRow = rIdx;
+                        if (cIdx > maxImportCol) maxImportCol = cIdx;
+                    }
+
+                    let val = cellObj.v !== undefined ? String(cellObj.v) : '';
+                    let disp = cellObj.w !== undefined ? String(cellObj.w) : val;
+
+                    const entry = { value: val, display: disp };
+                    if (cellObj.f) {
+                        entry.formula = '=' + String(cellObj.f).replace(/^=/, '');
+                    }
+
+                    newSheet.data[cellRef.toUpperCase()] = entry;
+                }
+                newSheets.push(newSheet);
+            });
+
+            if (newSheets.length === 0) {
+                alert('Nenhum dado legível na planilha.');
+                return;
+            }
+
+            let needRecreate = false;
+            if (maxImportRow + 10 > ROWS) {
+                ROWS = Math.min(maxImportRow + 20, 2000);
+                needRecreate = true;
+            }
+            if (maxImportCol + 5 > COLS) {
+                COLS = Math.min(maxImportCol + 10, 100);
+                needRecreate = true;
+            }
+
+            sheets = newSheets;
+            currentSheet = 0;
+
+            if (needRecreate) {
+                createHeaders();
+                createCells();
+            }
+
+            renderSheetTabs();
+            loadSheetData();
+            selectCell(document.querySelector('.cell'));
+            updateStatus(currentLang === 'en' ? `✅ Sheet loaded: ${fileName}` : `✅ Planilha carregada: ${fileName}`);
+        }
+
+        async function convertSpreadsheetViaServer(file) {
+            updateStatus(`⏳ Processando ${file.name} no servidor...`);
+            try {
+                const formData = new FormData();
+                formData.append('excelfile', file);
+                const res = await fetch('api/convert_excel.php', { method: 'POST', body: formData });
+                const result = await res.json();
+                if (result.success && result.data) {
+                    const binaryStr = atob(result.data);
+                    const len = binaryStr.length;
+                    const bytes = new Uint8Array(len);
+                    for (let i = 0; i < len; i++) {
+                        bytes[i] = binaryStr.charCodeAt(i);
+                    }
+                    const workbook = XLSX.read(bytes, { type: 'array', cellFormula: true, cellStyles: true });
+                    saveUndo();
+                    loadWorkbookData(workbook, file.name);
+                } else {
+                    alert("Erro ao processar planilha: " + (result.error || "Formato não suportado."));
+                }
+            } catch (err) {
+                console.error("Erro no processamento remoto da planilha:", err);
+                alert("Falha de conexão ao processar planilha no servidor.");
+            }
+        }
+
         async function handleFileImport(event) {
             const file = event.target ? event.target.files[0] : event;
             if (!file) return;
@@ -2990,131 +3255,34 @@ $assetVersion = time();
 
             updateStatus(currentLang === 'en' ? `Opening ${file.name}...` : `Abrindo ${file.name}...`);
 
-            if (name.endsWith('.xlsx') || name.endsWith('.xls') || name.endsWith('.ods')) {
-                const reader = new FileReader();
-                reader.onload = (e) => {
-                    try {
-                        if (typeof XLSX === 'undefined') {
-                            alert(currentLang === 'en' ? 'Excel module loading, please try again.' : 'Módulo de leitura Excel em carregamento, tente novamente em instantes.');
-                            return;
-                        }
-
-                        saveUndo();
-                        const data = new Uint8Array(e.target.result);
-                        const workbook = XLSX.read(data, { type: 'array', cellFormula: true, cellStyles: true });
-
-                        if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
-                            alert('Nenhuma planilha encontrada dentro do arquivo Excel.');
-                            return;
-                        }
-
-                        let maxImportRow = 0;
-                        let maxImportCol = 0;
-                        const newSheets = [];
-
-                        workbook.SheetNames.forEach((sheetName) => {
-                            const ws = workbook.Sheets[sheetName];
-                            const newSheet = {
-                                name: sheetName,
-                                data: {},
-                                formats: {},
-                                comments: {},
-                                colWidths: {},
-                                rowHeights: {},
-                                hiddenRows: new Set(),
-                                hiddenCols: new Set(),
-                                frozenRow: 0,
-                                frozenCol: 0,
-                                conditionalFormats: [],
-                                filters: {}
-                            };
-
-                            for (let cellRef in ws) {
-                                if (cellRef.startsWith('!')) continue;
-                                const cellObj = ws[cellRef];
-                                if (!cellObj) continue;
-
-                                const match = cellRef.match(/^([A-Za-z]+)([0-9]+)$/);
-                                if (match) {
-                                    const cIdx = getColIndex(match[1].toUpperCase());
-                                    const rIdx = parseInt(match[2]) - 1;
-                                    if (rIdx > maxImportRow) maxImportRow = rIdx;
-                                    if (cIdx > maxImportCol) maxImportCol = cIdx;
-                                }
-
-                                let val = cellObj.v !== undefined ? String(cellObj.v) : '';
-                                let disp = cellObj.w !== undefined ? String(cellObj.w) : val;
-
-                                if (cellObj.f) {
-                                    val = '=' + cellObj.f;
-                                }
-
-                                newSheet.data[cellRef.toUpperCase()] = {
-                                    value: val,
-                                    display: disp
-                                };
-                            }
-                            newSheets.push(newSheet);
-                        });
-
-                        // Redimensiona grade se o arquivo for maior que 100 linhas / 26 colunas
-                        let needRecreate = false;
-                        if (maxImportRow + 10 > ROWS) {
-                            ROWS = Math.min(maxImportRow + 20, 2000);
-                            needRecreate = true;
-                        }
-                        if (maxImportCol + 5 > COLS) {
-                            COLS = Math.min(maxImportCol + 10, 100);
-                            needRecreate = true;
-                        }
-
-                        sheets = newSheets;
-                        currentSheet = 0;
-
-                        if (needRecreate) {
-                            createHeaders();
-                            createCells();
-                        }
-
-                        renderSheetTabs();
-                        loadSheetData();
-                        selectCell(document.querySelector('.cell'));
-                        updateStatus(currentLang === 'en' ? `✅ Excel loaded: ${file.name}` : `✅ Planilha Excel carregada: ${file.name}`);
-                    } catch (err) {
-                        console.error('Erro ao ler XLSX:', err);
-                        alert((currentLang === 'en' ? 'Error opening Excel file: ' : 'Erro ao abrir arquivo Excel: ') + (err.message || err));
-                    }
-                };
-                reader.readAsArrayBuffer(file);
-            } else {
-                // CSV / TXT
-                const reader = new FileReader();
-                reader.onload = (e) => {
-                    saveUndo();
-                    const sheet = sheets[currentSheet];
-                    const lines = e.target.result.split(/\r?\n/);
-
-                    lines.forEach((line, row) => {
-                        if (!line.trim()) return;
-                        const cells = line.split(/[,;\t]/);
-                        cells.forEach((value, col) => {
-                            if (value !== undefined) {
-                                const cleanVal = value.trim();
-                                if (cleanVal) {
-                                    const cellId = getColName(col) + (row + 1);
-                                    sheet.data[cellId] = { value: cleanVal, display: cleanVal };
-                                }
-                            }
-                        });
-                    });
-
-                    loadSheetData();
-                    updateStatus(currentLang === 'en' ? '✅ CSV imported successfully' : '✅ CSV importado com sucesso');
-                };
-                reader.readAsText(file);
+            // Se for formato Mac Apple Numbers, StarOffice .sxc ou outros formatos exóticos
+            if (name.endsWith('.numbers') || name.endsWith('.sxc')) {
+                await convertSpreadsheetViaServer(file);
+                if (event && event.target) event.target.value = '';
+                return;
             }
 
-            if (event.target) event.target.value = '';
+            // Para todos os formatos nativos (.xlsx, .xls, .xlsm, .xlsb, .ods, .fods, .csv, .tsv, .txt, .xml)
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    if (typeof XLSX === 'undefined') {
+                        alert(currentLang === 'en' ? 'Excel module loading, please try again.' : 'Módulo de leitura Excel em carregamento, tente novamente em instantes.');
+                        return;
+                    }
+
+                    saveUndo();
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array', cellFormula: true, cellStyles: true });
+                    loadWorkbookData(workbook, file.name);
+                } catch (err) {
+                    console.warn('Tentativa direta com SheetJS falhou, tentando conversor remoto na VPS:', err);
+                    convertSpreadsheetViaServer(file);
+                }
+            };
+            reader.readAsArrayBuffer(file);
+
+            if (event && event.target) event.target.value = '';
         }
 
         function handleCSVImport(event) {
@@ -3126,6 +3294,9 @@ $assetVersion = time();
             try {
                 if (typeof XLSX === 'undefined') {
                     exportCSV();
+                    return;
+                }
+                if (window.ExcelPro && ExcelPro.exportXLSXPro(window.ExcelProHost)) {
                     return;
                 }
 
@@ -3309,7 +3480,10 @@ $assetVersion = time();
                 frozenRow: rawSheet.frozenRow || 0,
                 frozenCol: rawSheet.frozenCol || 0,
                 conditionalFormats: rawSheet.conditionalFormats || [],
-                filters: rawSheet.filters || {}
+                filters: rawSheet.filters || {},
+                merges: rawSheet.merges || [],
+                validations: rawSheet.validations || {},
+                charts: rawSheet.charts || []
             };
         }
 
