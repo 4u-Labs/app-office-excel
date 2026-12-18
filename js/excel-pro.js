@@ -35,7 +35,11 @@
         DIA: 'DAY', DIAS: 'DAYS', FIMMES: 'EOMONTH', FIMMÊS: 'EOMONTH',
         DATAM: 'EDATE', DIATRABALHO: 'WORKDAY', DIATRABALHOTOTAL: 'NETWORKDAYS',
         PGTO: 'PMT', VP: 'PV', VF: 'FV', VPL: 'NPV', TIR: 'IRR', TAXA: 'RATE',
-        VERDADEIRO: 'TRUE', FALSO: 'FALSE'
+        VERDADEIRO: 'TRUE', FALSO: 'FALSE',
+        LET: 'LET',
+        SEQUENCIA: 'SEQUENCE', 'SEQUÊNCIA': 'SEQUENCE',
+        PRODUTO: 'PRODUCT', MULT: 'PRODUCT',
+        SUBTOTAL: 'SUBTOTAL'
     };
 
     const EXCEL_EPOCH_UTC = Date.UTC(1899, 11, 30);
@@ -118,7 +122,14 @@
     }
 
     function isErrVal(v) {
-        return typeof v === 'string' && /^#(N\/A|VALUE!|REF!|DIV\/0!|NUM!|NAME\?|ERROR!)$/i.test(v);
+        return typeof v === 'string' && /^#(N\/A|VALUE!|REF!|DIV\/0!|NUM!|NAME\?|ERROR!|SPILL!|CALC!|NULL!)$/i.test(v);
+    }
+
+    function firstErrVal(arr) {
+        for (const v of arr) {
+            if (isErrVal(v)) return v;
+        }
+        return null;
     }
 
     function unwrapVal(v) {
@@ -440,7 +451,17 @@
         if (!node) return '';
         if (node.kind === 'lit') return node.value;
         if (node.kind === 'ident') {
-            return node.name && String(node.name).startsWith('#') ? node.name.toUpperCase() : '#NAME?';
+            const nameStr = String(node.name || '');
+            if (nameStr.startsWith('#')) return nameStr.toUpperCase();
+            if (Array.isArray(ctx.letScope)) {
+                const key = nameStr.toUpperCase();
+                for (let s = ctx.letScope.length - 1; s >= 0; s--) {
+                    if (Object.prototype.hasOwnProperty.call(ctx.letScope[s], key)) {
+                        return ctx.letScope[s][key];
+                    }
+                }
+            }
+            return '#NAME?';
         }
         if (node.kind === 'ref') return evalRefNode(node.raw, ctx);
         if (node.kind === 'unary') {
@@ -510,6 +531,26 @@
                 const v = evU(0);
                 return String(v).toUpperCase() === '#N/A' ? evU(1) : v;
             }
+            if (fnName === 'LET') {
+                if (args.length < 3 || args.length % 2 === 0) return '#VALUE!';
+                if (!Array.isArray(ctx.letScope)) ctx.letScope = [];
+                const frame = {};
+                ctx.letScope.push(frame);
+                try {
+                    for (let i = 0; i < args.length - 1; i += 2) {
+                        const nameNode = args[i];
+                        if (!nameNode || (nameNode.kind !== 'ident' && nameNode.kind !== 'ref')) {
+                            return '#VALUE!';
+                        }
+                        const varName = String(nameNode.kind === 'ident' ? nameNode.name : nameNode.raw).trim().toUpperCase();
+                        if (!/^[A-ZÀ-ÿ_][A-ZÀ-ÿ0-9_.]{0,254}$/i.test(varName)) return '#VALUE!';
+                        frame[varName] = evalAst(args[i + 1], ctx);
+                    }
+                    return evalAst(args[args.length - 1], ctx);
+                } finally {
+                    ctx.letScope.pop();
+                }
+            }
 
             // Evaluate arguments eagerly for remaining functions
             const vals = args.map(a => evalAst(a, ctx));
@@ -555,7 +596,10 @@
                     return s;
                 }
                 case 'AVERAGE': {
-                    const nums = flattenVals(vals).map(parseNumber).filter(x => !isNaN(x));
+                    const flat = flattenVals(vals);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x));
                     return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : '#DIV/0!';
                 }
                 case 'COUNT':
@@ -565,38 +609,108 @@
                 case 'COUNTBLANK':
                     return flattenVals(vals).filter(v => v === '' || v === null || v === undefined).length;
                 case 'MAX': {
-                    const nums = flattenVals(vals).map(parseNumber).filter(x => !isNaN(x));
+                    const flat = flattenVals(vals);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x));
                     return nums.length ? Math.max(...nums) : 0;
                 }
                 case 'MIN': {
-                    const nums = flattenVals(vals).map(parseNumber).filter(x => !isNaN(x));
+                    const flat = flattenVals(vals);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x));
                     return nums.length ? Math.min(...nums) : 0;
                 }
                 case 'MEDIAN': {
-                    const nums = flattenVals(vals).map(parseNumber).filter(x => !isNaN(x)).sort((a, b) => a - b);
+                    const flat = flattenVals(vals);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x)).sort((a, b) => a - b);
                     if (!nums.length) return '#NUM!';
                     const m = Math.floor(nums.length / 2);
                     return nums.length % 2 ? nums[m] : (nums[m - 1] + nums[m]) / 2;
                 }
                 case 'STDEV': {
-                    const nums = flattenVals(vals).map(parseNumber).filter(x => !isNaN(x));
+                    const flat = flattenVals(vals);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x));
                     if (nums.length < 2) return '#DIV/0!';
                     const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
                     const v = nums.reduce((acc, x) => acc + (x - mean) ** 2, 0) / (nums.length - 1);
                     return Math.sqrt(v);
                 }
                 case 'LARGE': {
-                    const nums = flattenVals([vals[0]]).map(parseNumber).filter(x => !isNaN(x)).sort((a, b) => b - a);
+                    const flat = flattenVals([vals[0]]);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x)).sort((a, b) => b - a);
                     const k = Math.floor(toNum(u(1), 1));
                     return (k >= 1 && k <= nums.length) ? nums[k - 1] : '#NUM!';
                 }
                 case 'SMALL': {
-                    const nums = flattenVals([vals[0]]).map(parseNumber).filter(x => !isNaN(x)).sort((a, b) => a - b);
+                    const flat = flattenVals([vals[0]]);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x)).sort((a, b) => a - b);
                     const k = Math.floor(toNum(u(1), 1));
                     return (k >= 1 && k <= nums.length) ? nums[k - 1] : '#NUM!';
                 }
+                case 'PRODUCT': {
+                    const flat = flattenVals(vals);
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x));
+                    return nums.length ? nums.reduce((acc, x) => acc * x, 1) : 0;
+                }
+                case 'SUBTOTAL': {
+                    const fnNum = Math.floor(toNum(u(0), 0));
+                    const code = fnNum > 100 ? fnNum - 100 : fnNum;
+                    const flat = flattenVals(vals.slice(1));
+                    const err = firstErrVal(flat);
+                    if (err) return err;
+                    const nums = flat.map(parseNumber).filter(x => !isNaN(x));
+                    if (code === 1) return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : '#DIV/0!';
+                    if (code === 2) return nums.length;
+                    if (code === 3) return flat.filter(v => v !== '' && v !== null && v !== undefined).length;
+                    if (code === 4) return nums.length ? Math.max(...nums) : 0;
+                    if (code === 5) return nums.length ? Math.min(...nums) : 0;
+                    if (code === 6) return nums.length ? nums.reduce((a, b) => a * b, 1) : 0;
+                    if (code === 9) return nums.reduce((a, b) => a + b, 0);
+                    return '#VALUE!';
+                }
+                case 'SEQUENCE': {
+                    if (args.length < 1) return '#VALUE!';
+                    const rRaw = parseNumber(u(0));
+                    const cRaw = args.length >= 2 && u(1) !== '' ? parseNumber(u(1)) : 1;
+                    const sRaw = args.length >= 3 && u(2) !== '' ? parseNumber(u(2)) : 1;
+                    const stRaw = args.length >= 4 && u(3) !== '' ? parseNumber(u(3)) : 1;
+                    if (isErrVal(u(0))) return u(0);
+                    if (isNaN(rRaw) || isNaN(cRaw) || isNaN(sRaw) || isNaN(stRaw)) return '#VALUE!';
+                    const rowCnt = Math.trunc(rRaw);
+                    const colCnt = Math.trunc(cRaw);
+                    if (rowCnt < 1 || colCnt < 1) return '#CALC!';
+                    if (rowCnt * colCnt > 10000) return '#NUM!';
+                    const rowsOut = [];
+                    let cur = sRaw;
+                    for (let r = 0; r < rowCnt; r++) {
+                        const rowArr = [];
+                        for (let c = 0; c < colCnt; c++) {
+                            rowArr.push(cur);
+                            cur += stRaw;
+                        }
+                        rowsOut.push(rowArr);
+                    }
+                    return { isRange2D: true, rows: rowsOut, rowCount: rowCnt, colCount: colCnt };
+                }
                 case 'SUMPRODUCT': {
-                    const arrs = vals.map(v => flattenVals([v]).map(x => toNum(x, 0)));
+                    const flatInputs = vals.map(v => flattenVals([v]));
+                    for (const f of flatInputs) {
+                        const err = firstErrVal(f);
+                        if (err) return err;
+                    }
+                    const arrs = flatInputs.map(f => f.map(x => toNum(x, 0)));
                     const len = Math.min(...arrs.map(a => a.length));
                     let total = 0;
                     for (let i = 0; i < len; i++) {
@@ -735,12 +849,20 @@
                 }
                 case 'XLOOKUP': {
                     const key = u(0);
+                    if (isErrVal(key)) return key;
                     const lookupArr = flattenVals([vals[1]]);
                     const returnArr = flattenVals([vals[2]]);
                     const notFound = args.length >= 4 ? u(3) : '#N/A';
                     const matchMode = args.length >= 5 ? Math.floor(toNum(u(4), 0)) : 0;
+                    const searchMode = args.length >= 6 ? Math.floor(toNum(u(5), 1)) : 1;
                     const kNum = parseNumber(key);
-                    for (let i = 0; i < lookupArr.length; i++) {
+                    const idxs = [];
+                    if (searchMode === -1) {
+                        for (let i = lookupArr.length - 1; i >= 0; i--) idxs.push(i);
+                    } else {
+                        for (let i = 0; i < lookupArr.length; i++) idxs.push(i);
+                    }
+                    for (const i of idxs) {
                         const c = lookupArr[i];
                         const cNum = parseNumber(c);
                         const eq = (!isNaN(kNum) && !isNaN(cNum))
@@ -748,15 +870,39 @@
                             : (matchMode === 2 ? matchesCriteria(c, key) : String(c ?? '').toLowerCase() === String(key ?? '').toLowerCase());
                         if (eq) return returnArr[i] ?? '';
                     }
+                    if (matchMode === -1 || matchMode === 1) {
+                        let bestIdx = -1;
+                        let bestVal = null;
+                        for (const i of idxs) {
+                            const cNum = parseNumber(lookupArr[i]);
+                            if (!isNaN(kNum) && !isNaN(cNum)) {
+                                if (matchMode === -1 && cNum <= kNum && (bestVal === null || cNum > bestVal)) {
+                                    bestVal = cNum; bestIdx = i;
+                                } else if (matchMode === 1 && cNum >= kNum && (bestVal === null || cNum < bestVal)) {
+                                    bestVal = cNum; bestIdx = i;
+                                }
+                            }
+                        }
+                        if (bestIdx >= 0) return returnArr[bestIdx] ?? '';
+                    }
                     return notFound;
                 }
                 case 'INDEX': {
                     const range = vals[0];
-                    const r = Math.max(1, Math.floor(toNum(u(1), 1))) - 1;
-                    const c = args.length >= 3 ? Math.max(1, Math.floor(toNum(u(2), 1))) - 1 : 0;
+                    const rNum = args.length >= 2 && u(1) !== '' ? Math.floor(toNum(u(1), 1)) : 1;
+                    const cNum = args.length >= 3 && u(2) !== '' ? Math.floor(toNum(u(2), 1)) : 1;
                     if (range && range.isRange2D) {
-                        if (r >= range.rows.length || c >= (range.rows[0]?.length || 0)) return '#REF!';
-                        return range.rows[r][c] ?? '';
+                        if (rNum < 0 || cNum < 0 || rNum > range.rows.length || cNum > (range.rows[0]?.length || 0)) return '#REF!';
+                        if (rNum === 0 && cNum === 0) return range;
+                        if (rNum === 0) {
+                            const colRows = range.rows.map(row => [row[cNum - 1] ?? '']);
+                            return { isRange2D: true, rows: colRows, rowCount: colRows.length, colCount: 1 };
+                        }
+                        if (cNum === 0) {
+                            const slice = [range.rows[rNum - 1].slice()];
+                            return { isRange2D: true, rows: slice, rowCount: 1, colCount: slice[0].length };
+                        }
+                        return range.rows[rNum - 1][cNum - 1] ?? '';
                     }
                     return range;
                 }
@@ -837,14 +983,20 @@
                 case 'VALUE': { const n = parseNumber(u(0)); return isNaN(n) ? '#VALUE!' : n; }
                 case 'TEXT': {
                     const n = parseNumber(u(0));
-                    const fmt = String(u(1) ?? '').toLowerCase();
+                    const rawFmt = String(u(1) ?? '');
+                    const fmt = rawFmt.toLowerCase();
                     if (fmt.includes('dd') || fmt.includes('mm') || fmt.includes('yy') || fmt.includes('aa')) {
                         const d = excelSerialToDate(u(0));
                         if (!d) return '#VALUE!';
                         const dd = String(d.getDate()).padStart(2, '0');
                         const mm = String(d.getMonth() + 1).padStart(2, '0');
                         const yyyy = String(d.getFullYear());
-                        return `${dd}/${mm}/${yyyy}`;
+                        const yy = yyyy.slice(-2);
+                        return rawFmt
+                            .replace(/yyyy|aaaa/gi, yyyy)
+                            .replace(/yy|aa/gi, yy)
+                            .replace(/mm/gi, mm)
+                            .replace(/dd/gi, dd);
                     }
                     if (isNaN(n)) return String(u(0) ?? '');
                     if (fmt.includes('%')) return (n * 100).toFixed((fmt.split('.')[1] || '').replace(/[^0#]/g, '').length) + '%';
@@ -894,6 +1046,11 @@
                 case 'WORKDAY': {
                     const d = excelSerialToDate(u(0));
                     if (!d) return '#VALUE!';
+                    const holSet = new Set(
+                        args.length >= 3
+                            ? flattenVals([vals[2]]).map(excelSerialToDate).filter(Boolean).map(dateToExcelSerial)
+                            : []
+                    );
                     let days = Math.floor(toNum(u(1), 0));
                     const step = days >= 0 ? 1 : -1;
                     days = Math.abs(days);
@@ -901,13 +1058,18 @@
                     while (days > 0) {
                         cur.setDate(cur.getDate() + step);
                         const wd = cur.getDay();
-                        if (wd !== 0 && wd !== 6) days--;
+                        if (wd !== 0 && wd !== 6 && !holSet.has(dateToExcelSerial(cur))) days--;
                     }
                     return dateToExcelSerial(cur);
                 }
                 case 'NETWORKDAYS': {
                     const d1 = excelSerialToDate(u(0)), d2 = excelSerialToDate(u(1));
                     if (!d1 || !d2) return '#VALUE!';
+                    const holSet = new Set(
+                        args.length >= 3
+                            ? flattenVals([vals[2]]).map(excelSerialToDate).filter(Boolean).map(dateToExcelSerial)
+                            : []
+                    );
                     const dir = d1 <= d2 ? 1 : -1;
                     const s = d1 <= d2 ? d1 : d2;
                     const e = d1 <= d2 ? d2 : d1;
@@ -915,7 +1077,7 @@
                     const cur = new Date(s.getTime());
                     while (cur <= e) {
                         const wd = cur.getDay();
-                        if (wd !== 0 && wd !== 6) cnt++;
+                        if (wd !== 0 && wd !== 6 && !holSet.has(dateToExcelSerial(cur))) cnt++;
                         cur.setDate(cur.getDate() + 1);
                     }
                     return cnt * dir;
@@ -1041,6 +1203,19 @@
                 }
                 continue;
             }
+            if (!inStr && /[0-9]/.test(ch)) {
+                let numTok = '';
+                while (i < formula.length && /[0-9.,]/.test(formula[i])) numTok += formula[i++];
+                // Convert PT decimal comma (e.g. 0,1 or 1.234,56) without corrupting EN function commas
+                if (/^\d{1,3}(\.\d{3})+(,\d+)$/.test(numTok)) {
+                    out += numTok.replace(/\./g, '').replace(',', '.');
+                } else if (/^\d+,\d+$/.test(numTok)) {
+                    out += numTok.replace(',', '.');
+                } else {
+                    out += numTok;
+                }
+                continue;
+            }
             if (!inStr && ch === ';') {
                 out += ',';
                 i++;
@@ -1077,6 +1252,19 @@
             while (i < formula.length) {
                 const ch = formula[i];
                 if (ch === '"') { inStr = !inStr; out += ch; i++; continue; }
+                if (!inStr && ch === "'") {
+                    out += ch; i++;
+                    while (i < formula.length) {
+                        out += formula[i];
+                        if (formula[i] === "'") {
+                            i++;
+                            if (formula[i] === "'") { out += formula[i++]; continue; }
+                            break;
+                        }
+                        i++;
+                    }
+                    continue;
+                }
                 if (!inStr) {
                     const slice = formula.slice(i);
                     // Skip function name prefix e.g. LOG10(
@@ -1170,14 +1358,473 @@
             return wb;
         },
 
-        exportXLSXPro(host) {
+        async exportXLSXBytes(sheetsList, XLSX, JSZipLib) {
+            const wb = this.buildXlsxWorkbook(sheetsList, XLSX);
+            const rawU8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+            const Zip = JSZipLib || global.JSZip || (typeof require === 'function' ? (() => { try { return require('../../js/jszip.min.js'); } catch (_) { return null; } })() : null);
+            if (!Zip) return rawU8 instanceof Uint8Array ? rawU8 : new Uint8Array(rawU8);
+
+            const zip = await Zip.loadAsync(rawU8);
+            const escXml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const normHex = (hex) => {
+                const m = String(hex || '').trim().match(/^#?([0-9a-f]{6})$/i);
+                return m ? 'FF' + m[1].toUpperCase() : null;
+            };
+
+            const fmtCodes = { number: 164, currency: 165, percent: 166, date: 167 };
+            const numFmtsXml = [
+                '<numFmt numFmtId="164" formatCode="#,##0.00"/>',
+                '<numFmt numFmtId="165" formatCode="&quot;R$&quot; #,##0.00"/>',
+                '<numFmt numFmtId="166" formatCode="0.00%"/>',
+                '<numFmt numFmtId="167" formatCode="dd/mm/yyyy"/>'
+            ];
+
+            const fonts = ['<font><sz val="11"/><name val="Arial"/></font>'];
+            const fontMap = new Map([['default', 0]]);
+            const getFontIdx = (f) => {
+                const name = f?.fontFamily || 'Arial';
+                const sz = Number(f?.fontSize) || 11;
+                const bold = !!f?.bold;
+                const italic = !!f?.italic;
+                const underline = !!f?.underline;
+                const strike = !!f?.strike;
+                const color = normHex(f?.color);
+                const key = `${name}|${sz}|${bold}|${italic}|${underline}|${strike}|${color || ''}`;
+                if (fontMap.has(key)) return fontMap.get(key);
+                let xml = '<font>';
+                if (bold) xml += '<b/>';
+                if (italic) xml += '<i/>';
+                if (underline) xml += '<u/>';
+                if (strike) xml += '<strike/>';
+                xml += `<sz val="${sz}"/>`;
+                if (color) xml += `<color rgb="${color}"/>`;
+                xml += `<name val="${escXml(name)}"/></font>`;
+                const idx = fonts.length;
+                fonts.push(xml);
+                fontMap.set(key, idx);
+                return idx;
+            };
+
+            const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+            const fillMap = new Map([['none', 0], ['gray125', 1]]);
+            const getFillIdx = (bg) => {
+                const hex = normHex(bg);
+                if (!hex || hex === 'FFFFFFFF') return 0;
+                if (fillMap.has(hex)) return fillMap.get(hex);
+                const idx = fills.length;
+                fills.push(`<fill><patternFill patternType="solid"><fgColor rgb="${hex}"/><bgColor indexed="64"/></patternFill></fill>`);
+                fillMap.set(hex, idx);
+                return idx;
+            };
+
+            const borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>'];
+            const borderMap = new Map([['none', 0]]);
+            const getBorderIdx = (hasBorder) => {
+                const key = hasBorder ? 'thin' : 'none';
+                if (borderMap.has(key)) return borderMap.get(key);
+                const idx = borders.length;
+                borders.push('<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>');
+                borderMap.set(key, idx);
+                return idx;
+            };
+
+            const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
+            const xfMap = new Map([['0|0|0|0||false', 0]]);
+            const getXfIdx = (f) => {
+                const nfId = (f?.numberFormat && fmtCodes[f.numberFormat]) ? fmtCodes[f.numberFormat] : 0;
+                const fontId = getFontIdx(f);
+                const fillId = getFillIdx(f?.bgColor);
+                const borderId = getBorderIdx(!!f?.border);
+                const align = ['left', 'center', 'right'].includes(f?.align) ? f.align : '';
+                const wrap = !!f?.wrap;
+                const key = `${nfId}|${fontId}|${fillId}|${borderId}|${align}|${wrap}`;
+                if (xfMap.has(key)) return xfMap.get(key);
+                let xml = `<xf numFmtId="${nfId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`;
+                if (nfId) xml += ' applyNumberFormat="1"';
+                if (fontId) xml += ' applyFont="1"';
+                if (fillId) xml += ' applyFill="1"';
+                if (borderId) xml += ' applyBorder="1"';
+                if (align || wrap) {
+                    xml += ' applyAlignment="1"><alignment';
+                    if (align) xml += ` horizontal="${align}"`;
+                    if (wrap) xml += ' wrapText="1"';
+                    xml += '/></xf>';
+                } else {
+                    xml += '/>';
+                }
+                const idx = xfs.length;
+                xfs.push(xml);
+                xfMap.set(key, idx);
+                return idx;
+            };
+
+            let chartSeq = 0;
+            let drawingSeq = 0;
+            const extraContentTypes = [];
+
+            for (let sIdx = 0; sIdx < (sheetsList || []).length; sIdx++) {
+                const sheet = sheetsList[sIdx];
+                const sheetPath = `xl/worksheets/sheet${sIdx + 1}.xml`;
+                const sheetFile = zip.file(sheetPath);
+                if (!sheetFile) continue;
+
+                let sheetXml = await sheetFile.async('string');
+                const formats = sheet.formats || {};
+                const cellXfLookup = {};
+                for (const [cid, fmt] of Object.entries(formats)) {
+                    if (fmt && (fmt.bold || fmt.italic || fmt.underline || fmt.strike || fmt.fontSize || fmt.fontFamily || fmt.color || fmt.bgColor || fmt.border || fmt.align || fmt.wrap || fmt.numberFormat)) {
+                        cellXfLookup[cid.toUpperCase()] = getXfIdx(fmt);
+                    }
+                }
+
+                // Patch <c r="A1" ...> with s="<xfIdx>"
+                sheetXml = sheetXml.replace(/<c\s+r="([A-Z0-9]+)"([^>]*?)(\/?>)/gi, (full, ref, attrs, close) => {
+                    const xf = cellXfLookup[ref.toUpperCase()];
+                    if (xf === undefined) return full;
+                    const cleanAttrs = attrs.replace(/\s+s="\d+"/g, '');
+                    return `<c r="${ref}" s="${xf}"${cleanAttrs}${close}`;
+                });
+
+                // Patch rowHeights into <row r="N" ...>
+                const rowHeights = sheet.rowHeights || {};
+                for (const [rKey, hPx] of Object.entries(rowHeights)) {
+                    const rNum = parseInt(rKey, 10) + 1;
+                    const htPt = Math.max(10, Math.round(Number(hPx) * 0.75 * 10) / 10);
+                    const rowRe = new RegExp(`(<row\\s+r="${rNum}"[^>]*?)(>)`, 'i');
+                    if (rowRe.test(sheetXml)) {
+                        sheetXml = sheetXml.replace(rowRe, (m, p1, p2) => {
+                            const cleaned = p1.replace(/\s+ht="[^"]*"/g, '').replace(/\s+customHeight="[^"]*"/g, '');
+                            return `${cleaned} ht="${htPt}" customHeight="1"${p2}`;
+                        });
+                    }
+                }
+
+                // Inject native OOXML charts if sheet.charts is non-empty
+                const charts = Array.isArray(sheet.charts) ? sheet.charts : [];
+                if (charts.length > 0) {
+                    const safeSheetName = (sheet.name || `Planilha${sIdx + 1}`).substring(0, 31);
+                    const quotedSheet = `'${safeSheetName.replace(/'/g, "''")}'`;
+                    drawingSeq++;
+                    const drawingFile = `xl/drawings/drawing${drawingSeq}.xml`;
+                    const drawingRelsFile = `xl/drawings/_rels/drawing${drawingSeq}.xml.rels`;
+                    const sheetRelsPath = `xl/worksheets/_rels/sheet${sIdx + 1}.xml.rels`;
+
+                    let existingSheetRels = zip.file(sheetRelsPath)
+                        ? await zip.file(sheetRelsPath).async('string')
+                        : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+                    const drwRelId = `rIdDrw${drawingSeq}`;
+                    existingSheetRels = existingSheetRels.replace(
+                        '</Relationships>',
+                        `<Relationship Id="${drwRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingSeq}.xml"/></Relationships>`
+                    );
+                    zip.file(sheetRelsPath, existingSheetRels);
+
+                    if (!sheetXml.includes('<drawing ')) {
+                        sheetXml = sheetXml.replace('</worksheet>', `<drawing r:id="${drwRelId}"/></worksheet>`);
+                        if (!sheetXml.includes('xmlns:r=')) {
+                            sheetXml = sheetXml.replace('<worksheet ', '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ');
+                        }
+                    }
+
+                    const drwRels = [];
+                    const drwAnchors = [];
+                    charts.forEach((ch, ci) => {
+                        const rangeMatch = String(ch.range || '').trim().match(/^([A-Z]+\d+):([A-Z]+\d+)$/i);
+                        if (!rangeMatch) return;
+                        const p1 = parseCellRef(rangeMatch[1]);
+                        const p2 = parseCellRef(rangeMatch[2]);
+                        if (!p1 || !p2) return;
+                        const r1 = Math.min(p1.row, p2.row), r2 = Math.max(p1.row, p2.row);
+                        const c1 = Math.min(p1.col, p2.col), c2 = Math.max(p1.col, p2.col);
+
+                        chartSeq++;
+                        const chartRelId = `rIdCh${chartSeq}`;
+                        drwRels.push(`<Relationship Id="${chartRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${chartSeq}.xml"/>`);
+
+                        const colStart = indexToColName(c1);
+                        const catFormula = `${quotedSheet}!$${colStart}$${r1 + 2}:$${colStart}$${r2 + 1}`;
+                        const serBlocks = [];
+                        const firstValCol = c2 > c1 ? c1 + 1 : c1;
+                        for (let c = firstValCol; c <= c2; c++) {
+                            const cl = indexToColName(c);
+                            const titleRef = `${quotedSheet}!$${cl}$${r1 + 1}`;
+                            const valRef = `${quotedSheet}!$${cl}$${r1 + 2}:$${cl}$${r2 + 1}`;
+                            serBlocks.push(`<c:ser><c:idx val="${c - firstValCol}"/><c:order val="${c - firstValCol}"/><c:tx><c:strRef><c:f>${escXml(titleRef)}</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>${escXml(catFormula)}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>${escXml(valRef)}</c:f></c:numRef></c:val></c:ser>`);
+                        }
+
+                        const ct = String(ch.type || 'bar').toLowerCase();
+                        let plotXml = '';
+                        if (ct === 'line') {
+                            plotXml = `<c:lineChart><c:grouping val="standard"/>${serBlocks.join('')}<c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`;
+                        } else if (ct === 'pie' || ct === 'doughnut') {
+                            const tag = ct === 'doughnut' ? 'doughnutChart' : 'pieChart';
+                            plotXml = `<c:${tag}>${serBlocks.slice(0, 1).join('')}</c:${tag}>`;
+                        } else if (ct === 'radar') {
+                            plotXml = `<c:radarChart><c:radarStyle val="marker"/>${serBlocks.join('')}<c:axId val="1"/><c:axId val="2"/></c:radarChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`;
+                        } else {
+                            plotXml = `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${serBlocks.join('')}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`;
+                        }
+
+                        const chartXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:chart>
+    <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${escXml(ch.title || 'Gráfico')}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>
+    <c:plotArea><c:layout/>${plotXml}</c:plotArea>
+    <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>
+    <c:plotVisOnly val="1"/>
+  </c:chart>
+</c:chartSpace>`;
+                        zip.file(`xl/charts/chart${chartSeq}.xml`, chartXml);
+                        extraContentTypes.push(`<Override PartName="/xl/charts/chart${chartSeq}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+
+                        const fromCol = Math.max(c2 + 1, 2) + (ci % 2) * 7;
+                        const fromRow = 1 + Math.floor(ci / 2) * 16;
+                        drwAnchors.push(`<xdr:twoCellAnchor><xdr:from><xdr:col>${fromCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${fromCol + 6}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow + 14}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${chartSeq + 10}" name="Chart ${chartSeq}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${chartRelId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`);
+                    });
+
+                    if (drwAnchors.length > 0) {
+                        zip.file(drawingRelsFile, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drwRels.join('')}</Relationships>`);
+                        zip.file(drawingFile, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${drwAnchors.join('')}</xdr:wsDr>`);
+                        extraContentTypes.push(`<Override PartName="/xl/drawings/drawing${drawingSeq}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+                    }
+                }
+
+                zip.file(sheetPath, sheetXml);
+            }
+
+            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="${numFmtsXml.length}">${numFmtsXml.join('')}</numFmts>
+  <fonts count="${fonts.length}">${fonts.join('')}</fonts>
+  <fills count="${fills.length}">${fills.join('')}</fills>
+  <borders count="${borders.length}">${borders.join('')}</borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+            zip.file('xl/styles.xml', stylesXml);
+
+            if (extraContentTypes.length > 0) {
+                const ctFile = zip.file('[Content_Types].xml');
+                if (ctFile) {
+                    let ctXml = await ctFile.async('string');
+                    ctXml = ctXml.replace('</Types>', extraContentTypes.join('') + '</Types>');
+                    zip.file('[Content_Types].xml', ctXml);
+                }
+            }
+
+            return await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+        },
+
+        async exportXLSXPro(host) {
             if (typeof global.XLSX === 'undefined') return false;
-            const wb = this.buildXlsxWorkbook(host.getSheets(), global.XLSX);
             const rawName = (document.getElementById('fileName')?.value || 'Pasta1').trim();
             const fileName = rawName.replace(/\.[^/.]+$/, '') + '.xlsx';
-            global.XLSX.writeFile(wb, fileName);
-            host.updateStatus(host.getLang() === 'en' ? '💾 Native .XLSX (formulas & styles) exported' : '💾 .XLSX completo (c/ fórmulas e mesclagens) exportado');
+            const u8 = await this.exportXLSXBytes(host.getSheets(), global.XLSX, global.JSZip);
+            const blob = new Blob([u8], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            host.updateStatus(host.getLang() === 'en' ? '💾 .XLSX exported (formulas, styles & charts)' : '💾 .XLSX exportado (fórmulas, estilos e gráficos)');
             return true;
+        },
+
+        async inspectAndApplyImportedXlsx(arrayBuffer, sheetsList, JSZipLib) {
+            const warnings = [];
+            const Zip = JSZipLib || global.JSZip;
+            if (!Zip || !arrayBuffer) return { warnings };
+            try {
+                const zip = await Zip.loadAsync(arrayBuffer);
+                const files = Object.keys(zip.files);
+                if (files.some(f => /vbaProject\.bin$/i.test(f))) warnings.push('vba');
+                if (files.some(f => /xl\/(connections\.xml|queryTables\/)/i.test(f))) warnings.push('powerquery');
+                if (files.some(f => /xl\/pivotCache\//i.test(f))) warnings.push('pivot');
+                if (files.some(f => /xl\/externalLinks\//i.test(f))) warnings.push('extlinks');
+                if (files.some(f => /xl\/charts\//i.test(f))) warnings.push('charts');
+
+                const stylesFile = zip.file('xl/styles.xml');
+                if (!stylesFile) return { warnings };
+                const stylesXml = await stylesFile.async('string');
+
+                // Parse fonts, fills, borders, cellXfs from xl/styles.xml
+                const fontList = [];
+                const fontMatches = stylesXml.match(/<fonts[^>]*>([\s\S]*?)<\/fonts>/i);
+                if (fontMatches) {
+                    const items = fontMatches[1].match(/<font\b[\s\S]*?<\/font>/gi) || [];
+                    for (const item of items) {
+                        const szM = item.match(/<sz\s+val="([^"]+)"/i);
+                        const nmM = item.match(/<name\s+val="([^"]+)"/i);
+                        const colM = item.match(/<color\s+rgb="([0-9A-F]{6,8})"/i);
+                        fontList.push({
+                            bold: /<b(?:\s+val="(?:1|true)")?\s*\/>/i.test(item),
+                            italic: /<i(?:\s+val="(?:1|true)")?\s*\/>/i.test(item),
+                            underline: /<u\b/i.test(item),
+                            strike: /<strike\b/i.test(item),
+                            fontSize: szM ? Number(szM[1]) : undefined,
+                            fontFamily: nmM ? nmM[1] : undefined,
+                            color: colM ? '#' + colM[1].slice(-6) : undefined
+                        });
+                    }
+                }
+                const fillList = [];
+                const fillMatches = stylesXml.match(/<fills[^>]*>([\s\S]*?)<\/fills>/i);
+                if (fillMatches) {
+                    const items = fillMatches[1].match(/<fill\b[\s\S]*?<\/fill>/gi) || [];
+                    for (const item of items) {
+                        const fgM = item.match(/<fgColor\s+rgb="([0-9A-F]{6,8})"/i);
+                        const solid = /patternType="solid"/i.test(item);
+                        fillList.push(solid && fgM ? '#' + fgM[1].slice(-6) : null);
+                    }
+                }
+                const borderList = [];
+                const borderMatches = stylesXml.match(/<borders[^>]*>([\s\S]*?)<\/borders>/i);
+                if (borderMatches) {
+                    const items = borderMatches[1].match(/<border\b[\s\S]*?<\/border>/gi) || [];
+                    for (const item of items) {
+                        borderList.push(/style="[^"]+"/i.test(item));
+                    }
+                }
+                const xfList = [];
+                const xfsMatches = stylesXml.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/i);
+                if (xfsMatches) {
+                    const items = xfsMatches[1].match(/<xf\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/xf>)/gi) || [];
+                    for (const item of items) {
+                        const nfM = item.match(/numFmtId="(\d+)"/i);
+                        const fM = item.match(/fontId="(\d+)"/i);
+                        const flM = item.match(/fillId="(\d+)"/i);
+                        const bM = item.match(/borderId="(\d+)"/i);
+                        const alM = item.match(/horizontal="(left|center|right)"/i);
+                        const wrM = /wrapText="(?:1|true)"/i.test(item);
+                        const nfId = nfM ? Number(nfM[1]) : 0;
+                        const nfMap = { 164: 'number', 165: 'currency', 166: 'percent', 167: 'date', 14: 'date' };
+                        xfList.push({
+                            numberFormat: nfMap[nfId] || undefined,
+                            font: fM ? fontList[Number(fM[1])] : null,
+                            bgColor: flM ? fillList[Number(flM[1])] : null,
+                            border: bM ? borderList[Number(bM[1])] : false,
+                            align: alM ? alM[1] : undefined,
+                            wrap: wrM
+                        });
+                    }
+                }
+
+                for (let sIdx = 0; sIdx < sheetsList.length; sIdx++) {
+                    const sheet = sheetsList[sIdx];
+                    const sf = zip.file(`xl/worksheets/sheet${sIdx + 1}.xml`);
+                    if (!sf) continue;
+                    const sXml = await sf.async('string');
+
+                    // Restore cell styles
+                    const cellRe = /<c\s+([^>]*?)>/gi;
+                    let m;
+                    while ((m = cellRe.exec(sXml)) !== null) {
+                        const attrs = m[1];
+                        const rM = attrs.match(/\br="([A-Z]+\d+)"/i);
+                        const sM = attrs.match(/\bs="(\d+)"/i);
+                        if (!rM || !sM) continue;
+                        const xf = xfList[Number(sM[1])];
+                        if (!xf) continue;
+                        const cid = rM[1].toUpperCase();
+                        const fmt = {};
+                        if (xf.font) {
+                            if (xf.font.bold) fmt.bold = true;
+                            if (xf.font.italic) fmt.italic = true;
+                            if (xf.font.underline) fmt.underline = true;
+                            if (xf.font.strike) fmt.strike = true;
+                            if (xf.font.fontSize && xf.font.fontSize !== 11) fmt.fontSize = xf.font.fontSize;
+                            if (xf.font.fontFamily && xf.font.fontFamily !== 'Arial') fmt.fontFamily = xf.font.fontFamily;
+                            if (xf.font.color) fmt.color = xf.font.color;
+                        }
+                        if (xf.bgColor) fmt.bgColor = xf.bgColor;
+                        if (xf.border) fmt.border = true;
+                        if (xf.align) fmt.align = xf.align;
+                        if (xf.wrap) fmt.wrap = true;
+                        if (xf.numberFormat) fmt.numberFormat = xf.numberFormat;
+                        if (Object.keys(fmt).length > 0) {
+                            sheet.formats[cid] = { ...(sheet.formats[cid] || {}), ...fmt };
+                        }
+                    }
+
+                    // Restore rowHeights
+                    const rowRe = /<row\s+([^>]*?)>/gi;
+                    while ((m = rowRe.exec(sXml)) !== null) {
+                        const attrs = m[1];
+                        const rM = attrs.match(/\br="(\d+)"/i);
+                        const htM = attrs.match(/\bht="([0-9.]+)"/i);
+                        if (rM && htM) {
+                            sheet.rowHeights[parseInt(rM[1], 10) - 1] = Math.round(parseFloat(htM[1]) / 0.75);
+                        }
+                    }
+                }
+            } catch (_) {}
+            return { warnings };
+        },
+
+        applyFormulaWithSpill(sheet, anchorCellId, formula, evalResult, formatFn) {
+            const upAnchor = String(anchorCellId || '').toUpperCase();
+            if (!sheet || !sheet.data) return { spilled: [] };
+
+            // Clear any previous spill cells owned by this anchor
+            for (const [cid, cObj] of Object.entries(sheet.data)) {
+                if (cObj && cObj.spillSource === upAnchor && cid !== upAnchor) {
+                    delete sheet.data[cid];
+                }
+            }
+
+            if (evalResult && evalResult.isRange2D && Array.isArray(evalResult.rows)) {
+                const origin = parseCellRef(upAnchor);
+                if (!origin) return { spilled: [] };
+                const rows = evalResult.rows;
+                const targets = [];
+                let blocked = false;
+                for (let r = 0; r < rows.length; r++) {
+                    for (let c = 0; c < rows[r].length; c++) {
+                        if (r === 0 && c === 0) continue;
+                        const tid = indexToColName(origin.col + c) + (origin.row + r + 1);
+                        const existing = sheet.data[tid];
+                        if (existing && (existing.value !== '' || existing.formula) && existing.spillSource !== upAnchor) {
+                            blocked = true;
+                            break;
+                        }
+                        targets.push({ cid: tid, val: rows[r][c] });
+                    }
+                    if (blocked) break;
+                }
+                if (blocked) {
+                    sheet.data[upAnchor] = {
+                        formula,
+                        value: '#SPILL!',
+                        display: '#SPILL!'
+                    };
+                    return { spilled: [], error: '#SPILL!' };
+                }
+                const firstVal = rows[0] ? (rows[0][0] ?? '') : '';
+                sheet.data[upAnchor] = {
+                    formula,
+                    value: firstVal,
+                    display: formatFn ? formatFn(firstVal, sheet.formats?.[upAnchor]?.numberFormat) : String(firstVal)
+                };
+                for (const t of targets) {
+                    sheet.data[t.cid] = {
+                        value: t.val,
+                        display: formatFn ? formatFn(t.val, sheet.formats?.[t.cid]?.numberFormat) : String(t.val),
+                        spillSource: upAnchor
+                    };
+                }
+                return { spilled: targets.map(t => t.cid) };
+            }
+
+            sheet.data[upAnchor] = {
+                formula,
+                value: evalResult,
+                display: formatFn ? formatFn(evalResult, sheet.formats?.[upAnchor]?.numberFormat) : String(evalResult ?? '')
+            };
+            return { spilled: [] };
         },
 
         getSelectedBounds(host) {

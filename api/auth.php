@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/database.php';
+require_once dirname(__DIR__, 2) . '/api/google_auth_helper.php';
 
 $_fouruOrigin = $_SERVER['HTTP_ORIGIN'] ?? ''; if ($_fouruOrigin !== '' && (in_array($_fouruOrigin, ['https://4u.ia.br','https://www.4u.ia.br'], true) || str_starts_with($_fouruOrigin, 'chrome-extension://') || str_starts_with($_fouruOrigin, 'http://localhost') || str_starts_with($_fouruOrigin, 'http://127.0.0.1'))) { header('Access-Control-Allow-Origin: ' . $_fouruOrigin); header('Vary: Origin'); }
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
@@ -32,45 +33,10 @@ if ($method === 'POST') {
 function handleGoogleAuth(): never
 {
     $body = json_decode(file_get_contents('php://input'), true) ?? [];
-    $email = strtolower(trim($body['email'] ?? ''));
-    $name = trim($body['name'] ?? '');
-    $picture = trim($body['picture'] ?? '');
-    $accessToken = trim($body['access_token'] ?? '');
-
-    // Validação de token Google no servidor para evitar falsificação de e-mail / privilégios
-    if (!empty($accessToken)) {
-        $ch = curl_init('https://www.googleapis.com/oauth2/v3/userinfo');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $accessToken],
-            CURLOPT_TIMEOUT        => 8,
-            CURLOPT_SSL_VERIFYPEER => true
-        ]);
-        $googleRes = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($httpCode === 200 && $googleRes) {
-            $googleData = json_decode($googleRes, true);
-            if (!empty($googleData['email'])) {
-                $email = strtolower(trim($googleData['email']));
-                $name = trim($googleData['name'] ?? ($googleData['given_name'] ?? $name));
-                $picture = trim($googleData['picture'] ?? $picture);
-            }
-        } else {
-            jsonError('Token de autenticação do Google inválido ou expirado.', 401);
-        }
-    }
-
-    $adminList = defined('ADMIN_EMAILS') ? ADMIN_EMAILS : ['fbr4g4@gmail.com', 'fb4g4@gmail.com'];
-    if (in_array($email, $adminList) && empty($accessToken)) {
-        jsonError('Autenticação segura obrigatória para contas administrativas.', 403);
-    }
-
-
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        jsonError('E-mail do Google inválido.');
-    }
+    $verified = office_verify_google_identity($body);
+    $email = $verified['email'];
+    $name = $verified['name'];
+    $picture = $verified['picture'];
 
     $pdo = Database::get();
     $stmt = $pdo->prepare('SELECT * FROM users WHERE email = ?');

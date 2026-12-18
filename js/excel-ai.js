@@ -110,11 +110,11 @@ const ExcelAi = {
             if (mode === 'cloud') {
                 try {
                     const token = this.getAuthToken();
-                    const headers = { 'Content-Type': 'application/json' };
-                    if (token) headers['Authorization'] = 'Bearer ' + token;
+                    const reqHeaders = { 'Content-Type': 'application/json' };
+                    if (token) reqHeaders['Authorization'] = 'Bearer ' + token;
                     const resp = await fetch('api/ai.php', {
                         method: 'POST',
-                        headers,
+                        headers: reqHeaders,
                         body: JSON.stringify({
                             action: 'formula',
                             prompt: promptText,

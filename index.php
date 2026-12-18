@@ -12,6 +12,7 @@ $assetVersion = time();
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="../js/jszip.min.js?v=<?= $assetVersion ?>"></script>
     <script src="js/xlsx.full.min.js?v=<?= $assetVersion ?>"></script>
     <script src="js/google-auth.js?v=<?= $assetVersion ?>"></script>
     <script src="../js/office-cloud.js?v=<?= $assetVersion ?>"></script>
@@ -22,6 +23,8 @@ $assetVersion = time();
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { font-family: 'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, Tahoma, sans-serif; }
+        html[data-office-lang="pt"] [data-lang="en"] { display: none !important; }
+        html[data-office-lang="en"] [data-lang="pt"] { display: none !important; }
         
         :root {
             --bg-primary: #ffffff;
@@ -854,6 +857,7 @@ $assetVersion = time();
 
         function applyExcelTranslations(notify = false) {
             const t = excelI18n[currentLang] || excelI18n.pt;
+            document.documentElement.setAttribute('data-office-lang', currentLang);
             document.title = t.app_title;
             
             // Toggle buttons visual state
@@ -1657,17 +1661,55 @@ $assetVersion = time();
             }
 
             if (value === '') {
+                for (const [cid, cObj] of Object.entries(sheet.data)) {
+                    if (cObj && cObj.spillSource === cellId && cid !== cellId) {
+                        delete sheet.data[cid];
+                        const spCell = document.querySelector(`.cell[data-id="${cid}"]`);
+                        if (spCell) {
+                            const fh = spCell.querySelector('.fill-handle');
+                            spCell.textContent = '';
+                            if (fh) spCell.appendChild(fh);
+                        }
+                    }
+                }
                 delete sheet.data[cellId];
                 cell.textContent = '';
             } else if (value.startsWith('=')) {
                 const result = evaluateFormula(value, cellId);
-                sheet.data[cellId] = {
-                    formula: value,
-                    value: result,
-                    display: formatValue(result, sheet.formats[cellId]?.numberFormat)
-                };
-                cell.textContent = sheet.data[cellId].display;
+                if (window.ExcelPro && typeof ExcelPro.applyFormulaWithSpill === 'function') {
+                    ExcelPro.applyFormulaWithSpill(sheet, cellId, value, result, formatValue);
+                    cell.textContent = sheet.data[cellId]?.display ?? '';
+                    Object.entries(sheet.data).forEach(([cid, cObj]) => {
+                        if (cObj && cObj.spillSource === cellId) {
+                            const spCell = document.querySelector(`.cell[data-id="${cid}"]`);
+                            if (spCell) {
+                                const fh = spCell.querySelector('.fill-handle');
+                                spCell.textContent = cObj.display ?? '';
+                                if (fh) spCell.appendChild(fh);
+                            }
+                        }
+                    });
+                } else {
+                    const scalar = (result && result.isRange2D) ? (result.rows?.[0]?.[0] ?? '') : result;
+                    sheet.data[cellId] = {
+                        formula: value,
+                        value: scalar,
+                        display: formatValue(scalar, sheet.formats[cellId]?.numberFormat)
+                    };
+                    cell.textContent = sheet.data[cellId].display;
+                }
             } else {
+                for (const [cid, cObj] of Object.entries(sheet.data)) {
+                    if (cObj && cObj.spillSource === cellId && cid !== cellId) {
+                        delete sheet.data[cid];
+                        const spCell = document.querySelector(`.cell[data-id="${cid}"]`);
+                        if (spCell) {
+                            const fh = spCell.querySelector('.fill-handle');
+                            spCell.textContent = '';
+                            if (fh) spCell.appendChild(fh);
+                        }
+                    }
+                }
                 sheet.data[cellId] = {
                     value: value,
                     display: formatValue(value, sheet.formats[cellId]?.numberFormat)
@@ -1920,8 +1962,8 @@ $assetVersion = time();
                 case 'percent': return (num * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) + '%';
                 case 'date':
                     if (num > 0) {
-                        const date = new Date((num - 25569) * 86400 * 1000);
-                        return date.toLocaleDateString('pt-BR');
+                        const date = new Date(Date.UTC(1899, 11, 30) + Math.round(num * 86400000));
+                        return date.toLocaleDateString(currentLang === 'en' ? 'en-US' : 'pt-BR', { timeZone: 'UTC' });
                     }
                     return value;
                 default: return value;
@@ -1929,18 +1971,29 @@ $assetVersion = time();
         }
         
         function updateDependentCells() {
+            // Recalculate across all sheets so cross-sheet references stay fresh
+            sheets.forEach((sh, sIdx) => {
+                for (const [cellId, data] of Object.entries(sh.data)) {
+                    if (data && data.formula) {
+                        const result = window.ExcelPro
+                            ? ExcelPro.evaluateFormula(data.formula, { sheets, currentSheet: sIdx, currentCellId: cellId })
+                            : evaluateFormula(data.formula, cellId);
+                        if (window.ExcelPro && typeof ExcelPro.applyFormulaWithSpill === 'function') {
+                            ExcelPro.applyFormulaWithSpill(sh, cellId, data.formula, result, formatValue);
+                        } else {
+                            data.value = (result && result.isRange2D) ? (result.rows?.[0]?.[0] ?? '') : result;
+                            data.display = formatValue(data.value, sh.formats[cellId]?.numberFormat);
+                        }
+                    }
+                }
+            });
             const sheet = sheets[currentSheet];
             for (const [cellId, data] of Object.entries(sheet.data)) {
-                if (data.formula) {
-                    const cell = document.querySelector(`.cell[data-id="${cellId}"]`);
-                    if (cell) {
-                        const result = evaluateFormula(data.formula, cellId);
-                        data.value = result;
-                        data.display = formatValue(result, sheet.formats[cellId]?.numberFormat);
-                        const fillHandle = cell.querySelector('.fill-handle');
-                        cell.textContent = data.display;
-                        if (fillHandle) cell.appendChild(fillHandle);
-                    }
+                const cell = document.querySelector(`.cell[data-id="${cellId}"]`);
+                if (cell) {
+                    const fillHandle = cell.querySelector('.fill-handle');
+                    cell.textContent = data.display ?? '';
+                    if (fillHandle) cell.appendChild(fillHandle);
                 }
             }
             if (window.ExcelPro) {
@@ -2047,9 +2100,17 @@ $assetVersion = time();
                     
                     if (cell) {
                         if (Object.keys(item.data).length > 0) {
-                            sheet.data[newCellId] = JSON.parse(JSON.stringify(item.data));
+                            const cloned = JSON.parse(JSON.stringify(item.data));
+                            if (cloned.formula && typeof cloned.formula === 'string' && cloned.formula.startsWith('=') && clipboardMode !== 'cut') {
+                                const rShift = newRow - item.row;
+                                const cShift = newCol - item.col;
+                                cloned.formula = adjustFormulaReferences(cloned.formula, rShift, cShift);
+                                cloned.value = evaluateFormula(cloned.formula, newCellId);
+                                cloned.display = formatValue(cloned.value, item.format?.numberFormat);
+                            }
+                            sheet.data[newCellId] = cloned;
                             const fillHandle = cell.querySelector('.fill-handle');
-                            cell.textContent = item.data.display || item.data.value || '';
+                            cell.textContent = cloned.display || cloned.value || '';
                             if (fillHandle) cell.appendChild(fillHandle);
                         }
                         if (Object.keys(item.format).length > 0) {
@@ -2328,6 +2389,7 @@ $assetVersion = time();
             renderSheetTabs();
             createHeaders();
             createCells();
+            updateDependentCells();
             selectCell(document.querySelector('.cell'));
         }
         
@@ -3132,7 +3194,7 @@ $assetVersion = time();
         }
         function importCSV() { importSpreadsheet(); }
 
-        function loadWorkbookData(workbook, fileName) {
+        async function loadWorkbookData(workbook, fileName, rawBytes = null) {
             if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
                 alert('Nenhuma planilha encontrada dentro do arquivo.');
                 return;
@@ -3162,6 +3224,12 @@ $assetVersion = time();
                     validations: {},
                     charts: []
                 };
+
+                const colsMeta = Array.isArray(ws['!cols']) ? ws['!cols'] : [];
+                colsMeta.forEach((cm, ci) => {
+                    if (cm && cm.wpx) newSheet.colWidths[ci] = Math.round(cm.wpx);
+                    else if (cm && cm.wch) newSheet.colWidths[ci] = Math.round(cm.wch * 7.5 + 10);
+                });
 
                 for (let cellRef in ws) {
                     if (cellRef.startsWith('!')) continue;
@@ -3207,6 +3275,12 @@ $assetVersion = time();
             sheets = newSheets;
             currentSheet = 0;
 
+            let importWarnings = [];
+            if (rawBytes && window.ExcelPro && typeof ExcelPro.inspectAndApplyImportedXlsx === 'function') {
+                const info = await ExcelPro.inspectAndApplyImportedXlsx(rawBytes, sheets, window.JSZip);
+                importWarnings = info?.warnings || [];
+            }
+
             if (needRecreate) {
                 createHeaders();
                 createCells();
@@ -3214,8 +3288,20 @@ $assetVersion = time();
 
             renderSheetTabs();
             loadSheetData();
+            updateDependentCells();
             selectCell(document.querySelector('.cell'));
-            updateStatus(currentLang === 'en' ? `✅ Sheet loaded: ${fileName}` : `✅ Planilha carregada: ${fileName}`);
+            if (importWarnings.length > 0) {
+                const labelsPt = { vba: 'macros VBA', powerquery: 'conexões Power Query', pivot: 'Tabelas Dinâmicas nativas', extlinks: 'links externos', charts: 'gráficos embutidos do arquivo' };
+                const labelsEn = { vba: 'VBA macros', powerquery: 'Power Query connections', pivot: 'native PivotTables', extlinks: 'external links', charts: 'embedded workbook charts' };
+                const map = currentLang === 'en' ? labelsEn : labelsPt;
+                const listStr = importWarnings.map(w => map[w] || w).join(', ');
+                const msg = currentLang === 'en'
+                    ? `⚠️ Imported "${fileName}" with limitations: ${listStr} are not executed/preserved. Save as a new copy before overwriting the original file.`
+                    : `⚠️ "${fileName}" importado com limitações: ${listStr} não são executados/preservados. Salve como cópia para não sobrescrever o arquivo original.`;
+                updateStatus(msg);
+            } else {
+                updateStatus(currentLang === 'en' ? `✅ Sheet loaded: ${fileName}` : `✅ Planilha carregada: ${fileName}`);
+            }
         }
 
         async function convertSpreadsheetViaServer(file) {
@@ -3234,7 +3320,7 @@ $assetVersion = time();
                     }
                     const workbook = XLSX.read(bytes, { type: 'array', cellFormula: true, cellStyles: true });
                     saveUndo();
-                    loadWorkbookData(workbook, file.name);
+                    loadWorkbookData(workbook, file.name, bytes);
                 } else {
                     alert("Erro ao processar planilha: " + (result.error || "Formato não suportado."));
                 }
@@ -3274,7 +3360,7 @@ $assetVersion = time();
                     saveUndo();
                     const data = new Uint8Array(e.target.result);
                     const workbook = XLSX.read(data, { type: 'array', cellFormula: true, cellStyles: true });
-                    loadWorkbookData(workbook, file.name);
+                    loadWorkbookData(workbook, file.name, data);
                 } catch (err) {
                     console.warn('Tentativa direta com SheetJS falhou, tentando conversor remoto na VPS:', err);
                     convertSpreadsheetViaServer(file);
